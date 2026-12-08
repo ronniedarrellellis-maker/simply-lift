@@ -103,9 +103,10 @@ const schemeStatus=document.getElementById('scheme-status');
 const addScheme=document.getElementById('add-scheme');
 const saveScheme=document.getElementById('save-scheme');
 const cancelScheme=document.getElementById('cancel-scheme');
-let schemeBusy=false, schemeEpoch=0;
-function resetSchemeForm(){schemeEpoch++;schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='';}
-addScheme.addEventListener('click',()=>{if(!authorized||schemeBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}schemeForm.reset();schemeForm.hidden=false;schemeStatus.textContent='';schemeName.focus();});
+let schemeBusy=false, schemeEpoch=0, editingScheme=null;
+const schemeFormTitle=document.getElementById("scheme-form-title");
+function resetSchemeForm(){schemeEpoch++;editingScheme=null;schemeFormTitle.textContent="Add Scheme";saveScheme.textContent="Save Scheme";schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='';}
+addScheme.addEventListener('click',()=>{if(!authorized||schemeBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();schemeForm.hidden=false;schemeName.focus();});
 cancelScheme.addEventListener('click',()=>{if(!schemeBusy)resetSchemeForm();});
 schemeForm.addEventListener('submit',async e=>{
  e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy)return;
@@ -114,24 +115,39 @@ schemeForm.addEventListener('submit',async e=>{
  if(name.length>50||setsReps.length>100){schemeStatus.textContent='Name must be at most 50 characters and sets and reps at most 100.';return;}
  if(!navigator.onLine){schemeStatus.textContent='Internet connection required to save schemes.';return;}
  const nameNormalized=name.normalize('NFC').toLowerCase();
- const epoch=schemeEpoch;
+ const epoch=schemeEpoch, editing=editingScheme;
  schemeBusy=true;saveScheme.disabled=cancelScheme.disabled=addScheme.disabled=signOutButton.disabled=schemeName.disabled=schemeReps.disabled=true;
- schemeStatus.textContent='Saving scheme…';
+ schemeStatus.textContent=editing?'Saving changes…':'Saving scheme…';
  try{
   const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
   if(!authorized||auth.currentUser?.uid!==ownerUID||epoch!==schemeEpoch)return;
   const db=sdk.getFirestore(auth.app);
   const base=['users',ownerUID];
-  const record=sdk.doc(sdk.collection(db,...base,'schemes'));
+  const record=editing?sdk.doc(db,...base,'schemes',editing.id):sdk.doc(sdk.collection(db,...base,'schemes'));
   const reservation=sdk.doc(db,...base,'schemeNames','n_'+encodeURIComponent(nameNormalized));
   await sdk.runTransaction(db,async tx=>{
    if(!authorized||auth.currentUser?.uid!==ownerUID||epoch!==schemeEpoch)throw new Error('session-changed');
-   if((await tx.get(reservation)).exists())throw new Error('duplicate-scheme');
-   tx.set(record,{name,nameNormalized,setsReps,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
-   tx.set(reservation,{schemeId:record.id});
+   if(editing){
+    const current=await tx.get(record);
+    if(!current.exists())throw new Error('scheme-missing');
+    const old=current.data();
+    if(old.name!==editing.name||old.setsReps!==editing.setsReps||old.nameNormalized!==editing.nameNormalized||!old.updatedAt?.isEqual(editing.updatedAt))throw new Error('scheme-changed');
+    const oldReservation=sdk.doc(db,...base,'schemeNames','n_'+encodeURIComponent(old.nameNormalized));
+    const oldIndex=await tx.get(oldReservation);
+    if(!oldIndex.exists()||oldIndex.data().schemeId!==record.id)throw new Error('index-invalid');
+    if(old.nameNormalized!==nameNormalized){
+     if((await tx.get(reservation)).exists())throw new Error('duplicate-scheme');
+     tx.delete(oldReservation);tx.set(reservation,{schemeId:record.id});
+    }
+    tx.update(record,{name,nameNormalized,setsReps,updatedAt:sdk.serverTimestamp()});
+   }else{
+    if((await tx.get(reservation)).exists())throw new Error('duplicate-scheme');
+    tx.set(record,{name,nameNormalized,setsReps,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
+    tx.set(reservation,{schemeId:record.id});
+   }
   });
-  if(epoch===schemeEpoch){schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='Scheme saved successfully: '+name;await loadSchemes();}
- }catch(error){if(epoch===schemeEpoch)schemeStatus.textContent=error.message==='duplicate-scheme'?'A scheme with this name already exists.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
+  if(epoch===schemeEpoch){resetSchemeForm();schemeStatus.textContent=(editing?'Scheme updated successfully: ':'Scheme saved successfully: ')+name;await loadSchemes();}
+ }catch(error){if(epoch===schemeEpoch)schemeStatus.textContent=error.message==='duplicate-scheme'?'A scheme with this name already exists.':['scheme-changed','scheme-missing'].includes(error.message)?'This scheme changed on another device. Cancel, refresh and edit again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
  finally{schemeBusy=false;saveScheme.disabled=cancelScheme.disabled=addScheme.disabled=signOutButton.disabled=schemeName.disabled=schemeReps.disabled=false;}
 });
 // Phase 5C: server-only reads; never show stale data as current.
@@ -159,7 +175,10 @@ async function loadSchemes(){
   const fragment=document.createDocumentFragment();
   for(const record of records){
    const item=document.createElement('li'), name=document.createElement('strong'), reps=document.createElement('span');
-   name.textContent=record.name;reps.textContent=record.setsReps;item.append(name,reps);fragment.append(item);
+   name.textContent=record.name;reps.textContent=record.setsReps;
+   const edit=document.createElement('button');edit.type='button';edit.className='edit-scheme';edit.textContent='Edit';edit.setAttribute('aria-label','Edit '+record.name);
+   edit.addEventListener('click',()=>{if(!authorized||schemeBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();editingScheme=record;schemeFormTitle.textContent='Edit Scheme';saveScheme.textContent='Save Changes';schemeName.value=record.name;schemeReps.value=record.setsReps;schemeForm.hidden=false;schemeForm.scrollIntoView({block:'nearest'});schemeName.focus();});
+   item.append(name,reps,edit);fragment.append(item);
   }
   schemeList.replaceChildren(fragment);
   schemeCount.textContent=records.length?`${records.length} saved scheme${records.length===1?'':'s'}`:'No schemes yet. Select Add Scheme to create your first scheme.';
