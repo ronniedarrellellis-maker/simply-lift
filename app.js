@@ -41,8 +41,8 @@ const loginStatus=document.getElementById('login-status');
 const retry=document.getElementById('retry-auth');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
-function unlockApp(){authorized=true;login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
+function lockApp(){authorized=false;document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
  if(initializing)return;initializing=true;retry.hidden=true;signIn.disabled=true;loginStatus.textContent='Connecting to Firebase…';
@@ -68,5 +68,18 @@ form.addEventListener('submit',async e=>{
  try{const result=await authSDK.signInWithEmailAndPassword(auth,document.getElementById('email').value.trim(),password.value);password.value='';if(result.user.uid!==ownerUID){lockApp();await authSDK.signOut(auth);loginStatus.textContent='This account is not authorized.';}else{loginStatus.textContent='';unlockApp();}}
  catch(error){lockApp();loginStatus.textContent=error.code==='auth/network-request-failed'?'Internet connection required. Please reconnect and retry.':error.code==='auth/too-many-requests'?'Too many attempts. Please try again later.':'Unable to sign in. Check your email and password and try again.';}
  finally{signIn.disabled=false;}
+});
+const signOutButton=document.getElementById('sign-out');
+const accountStatus=document.getElementById('account-status');
+signOutButton.addEventListener('click',async()=>{
+ if(!authorized||!auth||signOutButton.disabled)return;
+ if(!window.confirm('Sign out of Simply Lift? You will need to enter your email and password again. Your saved workout data will not be deleted.'))return;
+ signOutButton.disabled=true;accountStatus.textContent='Signing out…';
+ try{
+  await authSDK.signOut(auth);
+  lockApp();form.reset();password.type='password';toggle.textContent='Show';toggle.setAttribute('aria-pressed','false');
+  loginStatus.textContent='You have signed out.';accountStatus.textContent='';window.scrollTo(0,0);
+ }catch{accountStatus.textContent='Unable to sign out. Please try again.';}
+ finally{signOutButton.disabled=false;}
 });
 initAuth();

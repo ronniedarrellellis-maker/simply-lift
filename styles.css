@@ -2,3 +2,5 @@
 #firebase-test{background:#2563eb;color:white;border:0;border-radius:9px;padding:10px 16px;margin-top:12px}#firebase-test:disabled{opacity:.6}#firebase-status{overflow-wrap:anywhere}
 
 .login-panel{max-width:440px;margin:20px auto}.login-panel form{display:grid;gap:10px}.login-panel label{font-weight:600}.login-panel input{font:inherit;width:100%;min-width:0;min-height:48px;padding:12px;border:1px solid #aeb8c8;border-radius:9px}.password-row{display:flex;gap:8px}.password-row button,#retry-auth{background:white;color:#2563eb;border:1px solid #aeb8c8;border-radius:9px;padding:8px 12px}#sign-in{background:#2563eb;color:white;border:0;border-radius:9px;margin-top:8px;font-weight:600}#sign-in:disabled{opacity:.6}.edition{text-align:center;font-size:13px}#login-status{overflow-wrap:anywhere}
+
+.account-panel .account-signed{color:#166534;font-weight:600}#account-email{overflow-wrap:anywhere}#sign-out{background:white;color:#b91c1c;border:1px solid #b91c1c;border-radius:9px;padding:10px 16px;margin-top:12px;width:100%;font-weight:600}#sign-out:disabled{opacity:.6}#account-status:empty{display:none}
