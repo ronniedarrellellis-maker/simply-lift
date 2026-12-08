@@ -37,3 +37,5 @@
 .delete-routine{background:transparent;color:#b91c1c;border:1px solid #b91c1c;border-radius:9px;padding:8px 14px;min-height:44px;font:inherit;cursor:pointer}
 
 .dependency-notice{font-size:.85rem;line-height:1.4;overflow-wrap:anywhere;margin:.4rem 0;color:var(--muted,#64748b)}
+
+.schedule-row{display:grid;grid-template-columns:minmax(90px,1fr) minmax(0,2fr);gap:8px;align-items:center;margin:12px 0}.schedule-row label{margin:0}.schedule-row select{width:100%;min-width:0;min-height:44px;font:inherit;padding:8px;border:1px solid #94a3b8;border-radius:8px;background:white;color:#172033}#schedule-count{font-weight:600}#schedule-status{overflow-wrap:anywhere}
