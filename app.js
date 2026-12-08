@@ -66,7 +66,7 @@ async function initAuth(){
 }
 retry.addEventListener('click',initAuth);
 form.addEventListener('submit',async e=>{
- e.preventDefault();if(!auth||signIn.disabled)return;signIn.disabled=true;forgot.disabled=true;loginStatus.textContent='Signing in…';
+ e.preventDefault();if(!auth||signIn.disabled)return;if(!navigator.onLine){loginStatus.textContent='Internet connection required. Please reconnect and retry.';return;}signIn.disabled=true;forgot.disabled=true;loginStatus.textContent='Signing in…';
  try{const result=await authSDK.signInWithEmailAndPassword(auth,document.getElementById('email').value.trim(),password.value);password.value='';if(result.user.uid!==ownerUID){lockApp();await authSDK.signOut(auth);loginStatus.textContent='This account is not authorized.';}else{loginStatus.textContent='';unlockApp();}}
  catch(error){lockApp();loginStatus.textContent=error.code==='auth/network-request-failed'?'Internet connection required. Please reconnect and retry.':error.code==='auth/too-many-requests'?'Too many attempts. Please try again later.':'Unable to sign in. Check your email and password and try again.';}
  finally{signIn.disabled=false;forgot.disabled=false;}
@@ -88,6 +88,7 @@ signOutButton.addEventListener('click',async()=>{
 forgot.addEventListener('click',async()=>{
  if(!auth||forgot.disabled||signIn.disabled)return;
  if(!email.value.trim()||!email.checkValidity()){loginStatus.textContent='Enter a valid email address to reset your password.';email.focus();return;}
+ if(!navigator.onLine){loginStatus.textContent='Internet connection required. Please reconnect and retry.';return;}
  const address=email.value.trim();
  if(!window.confirm('Send a password reset email to '+address+'?'))return;
  forgot.disabled=true;signIn.disabled=true;loginStatus.textContent='Requesting password reset…';
@@ -96,7 +97,17 @@ forgot.addEventListener('click',async()=>{
  catch(error){loginStatus.textContent=error.code==='auth/user-not-found'?generic:error.code==='auth/network-request-failed'?'Internet connection required. Please reconnect and retry.':error.code==='auth/too-many-requests'?'Too many requests. Please try again later.':'Unable to request a password reset. Please try again later.';}
  finally{forgot.disabled=false;signIn.disabled=false;}
 });
-initAuth();
+// Wait for the current worker to control this page before loading SDK modules.
+async function startAuthentication(){
+ if('serviceWorker' in navigator){
+  try{
+   await navigator.serviceWorker.register('./sw.js');
+   await navigator.serviceWorker.ready;
+   if(!navigator.serviceWorker.controller)await new Promise(resolve=>{const done=()=>{navigator.serviceWorker.removeEventListener('controllerchange',done);resolve();};navigator.serviceWorker.addEventListener('controllerchange',done);if(navigator.serviceWorker.controller)done();});
+  }catch{/* Online authentication can still work without a worker. */}
+ }
+ await initAuth();
+}
 
 // Phase 4G: isolated, server-confirmed CRUD test; no production records.
 const testFields=['test-name','test-weight','test-increment'].map(id=>document.getElementById(id));
@@ -136,3 +147,9 @@ async function runDatabaseTest(operation){
  finally{dbBusy=false;dbButtons.forEach(b=>b.disabled=false);signOutButton.disabled=false;}
 }
 dbButtons.forEach(b=>b.addEventListener('click',()=>runDatabaseTest(b.dataset.test)));
+
+// Phase 4H: show connection state without treating it as proof of authentication.
+const connectionStatus=document.getElementById('connection-status');
+function showConnection(){connectionStatus.textContent=navigator.onLine?'Network available':'Offline — server operations require internet';}
+window.addEventListener('online',showConnection);window.addEventListener('offline',showConnection);showConnection();
+startAuthentication();
