@@ -378,8 +378,9 @@ window.addEventListener('offline',()=>clearExerciseList('Internet connection req
 window.addEventListener('online',()=>{if(authorized&&!document.getElementById('setup').hidden)loadExercises();});
 // Phase 7B: routine creation and atomic dependency references.
 const routineForm=document.getElementById('routine-form'),routineName=document.getElementById('routine-name'),routineItems=document.getElementById('routine-items'),routineStatus=document.getElementById('routine-status'),addRoutine=document.getElementById('add-routine'),addRoutineItem=document.getElementById('add-routine-item'),cancelRoutine=document.getElementById('cancel-routine'),saveRoutine=document.getElementById('save-routine');
-let routineBusy=false,routineEpoch=0,routineExercises=[],routineSchemes=[],routineDraft=[];
-function resetRoutineForm(){routineEpoch++;routineForm.reset();routineForm.hidden=true;routineItems.replaceChildren();routineDraft=[];routineExercises=[];routineSchemes=[];routineStatus.textContent='';}
+let routineBusy=false,routineEpoch=0,routineExercises=[],routineSchemes=[],routineDraft=[],editingRoutine=null;
+const routineFormTitle=document.getElementById("routine-form-title");
+function resetRoutineForm(){routineEpoch++;addRoutine.disabled=false;editingRoutine=null;routineFormTitle.textContent="Add Routine";saveRoutine.textContent="Save Routine";routineForm.reset();routineForm.hidden=true;routineItems.replaceChildren();routineDraft=[];routineExercises=[];routineSchemes=[];routineStatus.textContent='';}
 function routineButton(label,action,disabled=false){const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.addEventListener('click',()=>{if(!routineBusy)action();});return b;}
 function renderRoutineItems(){
  routineItems.replaceChildren();
@@ -399,7 +400,8 @@ function renderRoutineItems(){
  });
  addRoutineItem.disabled=routineDraft.length>=routineExercises.length;
 }
-addRoutine.addEventListener('click',async()=>{
+addRoutine.addEventListener('click',()=>openRoutineForm());
+async function openRoutineForm(record=null){
  if(!authorized||routineBusy||schemeBusy||exerciseBusy)return;
  if(!navigator.onLine){routineStatus.textContent='Internet connection required to manage routines.';return;}
  resetRoutineForm();const epoch=routineEpoch;addRoutine.disabled=true;routineStatus.textContent='Loading exercise and scheme libraries…';
@@ -407,9 +409,11 @@ addRoutine.addEventListener('click',async()=>{
  try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;const db=sdk.getFirestore(auth.app);const snapshots=await Promise.all(['exercises','schemes'].map(c=>sdk.getDocsFromServer(sdk.collection(db,'users',ownerUID,c))));if(!valid())return;
   [routineExercises,routineSchemes]=snapshots.map(s=>s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.id.localeCompare(b.id)));
   if(!routineExercises.length||!routineSchemes.length){routineStatus.textContent='Create at least one exercise and one scheme in Setup first.';return;}
-  routineDraft=[{exerciseId:'',schemeId:''}];renderRoutineItems();routineForm.hidden=false;routineStatus.textContent='';routineName.focus();
- }catch(e){if(valid())routineStatus.textContent='Unable to load libraries. Reconnect and try again.';}finally{addRoutine.disabled=false;}
-});
+  editingRoutine=record;routineDraft=record?record.items.map(x=>({exerciseId:x.exerciseId,schemeId:x.schemeId})):[{exerciseId:'',schemeId:''}];
+  if(record){routineName.value=record.name;routineFormTitle.textContent='Edit Routine';saveRoutine.textContent='Save Changes';}
+  renderRoutineItems();routineForm.hidden=false;routineStatus.textContent='';routineForm.scrollIntoView({block:'nearest'});routineName.focus();
+ }catch(e){if(valid())routineStatus.textContent='Unable to load libraries. Reconnect and try again.';}finally{if(epoch===routineEpoch)addRoutine.disabled=false;}
+}
 addRoutineItem.addEventListener('click',()=>{if(!routineBusy&&routineDraft.length<routineExercises.length){routineDraft.push({exerciseId:'',schemeId:''});renderRoutineItems();}});
 cancelRoutine.addEventListener('click',()=>{if(!routineBusy)resetRoutineForm();});
 routineForm.addEventListener('submit',async e=>{
@@ -418,22 +422,38 @@ routineForm.addEventListener('submit',async e=>{
  if(!name||name.length>50){routineStatus.textContent='Routine name is required and must be at most 50 characters.';return;}
  if(!items.length||items.some(x=>!x.exerciseId||!x.schemeId)||new Set(items.map(x=>x.exerciseId)).size!==items.length){routineStatus.textContent='Select at least one exercise and a scheme for every exercise. Exercises cannot repeat.';return;}
  if(!navigator.onLine){routineStatus.textContent='Internet connection required to save routines.';return;}
- const epoch=routineEpoch,nameNormalized=name.normalize('NFC').toLowerCase(),valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===routineEpoch;
+ const editing=editingRoutine,epoch=routineEpoch,nameNormalized=name.normalize('NFC').toLowerCase(),valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===routineEpoch;
  routineBusy=true;const controls=[addRoutine,signOutButton,addScheme,addExercise,...routineForm.querySelectorAll('button,input,select')];const states=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);routineStatus.textContent='Saving routine…';
- try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;const db=sdk.getFirestore(auth.app),base=['users',ownerUID],record=sdk.doc(sdk.collection(db,...base,'routines')),reservation=sdk.doc(db,...base,'routineNames','n_'+encodeURIComponent(nameNormalized));
-  const refs=[...new Set(items.map(x=>x.exerciseId))].map(id=>sdk.doc(db,...base,'exercises',id)).concat([...new Set(items.map(x=>x.schemeId))].map(id=>sdk.doc(db,...base,'schemes',id)));
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;
+  const db=sdk.getFirestore(auth.app),base=['users',ownerUID],record=editing?sdk.doc(db,...base,'routines',editing.id):sdk.doc(sdk.collection(db,...base,'routines')),reservation=sdk.doc(db,...base,'routineNames','n_'+encodeURIComponent(nameNormalized));
+  const keys=items=>new Set(items.flatMap(x=>['exercises/'+x.exerciseId,'schemes/'+x.schemeId]));
+  const next=keys(items);
   await sdk.runTransaction(db,async tx=>{
    if(!valid())throw new Error('session-changed');
-   if((await tx.get(reservation)).exists())throw new Error('duplicate-routine');
-   const snapshots=await Promise.all(refs.map(ref=>tx.get(ref)));
-   if(snapshots.some(s=>!s.exists()))throw new Error('missing-library');
-   if(snapshots.some(s=>s.data().routineIds!==undefined&&!Array.isArray(s.data().routineIds)))throw new Error('invalid-dependency');
+   let previous=new Set(),oldReservation=null;
+   if(editing){
+    const current=await tx.get(record);if(!current.exists())throw new Error('routine-changed');
+    const old=current.data();
+    if(old.name!==editing.name||old.nameNormalized!==editing.nameNormalized||!old.updatedAt?.isEqual(editing.updatedAt)||!Array.isArray(old.items)||old.items.length!==editing.items.length||old.items.some((x,i)=>x.exerciseId!==editing.items[i].exerciseId||x.schemeId!==editing.items[i].schemeId))throw new Error('routine-changed');
+    previous=keys(old.items);oldReservation=sdk.doc(db,...base,'routineNames','n_'+encodeURIComponent(old.nameNormalized));
+    const index=await tx.get(oldReservation);if(!index.exists()||index.data().routineId!==record.id)throw new Error('index-invalid');
+   }
+   if(!oldReservation||oldReservation.path!==reservation.path){if((await tx.get(reservation)).exists())throw new Error('duplicate-routine');}
+   const all=[...new Set([...previous,...next])],refs=all.map(k=>sdk.doc(db,...base,...k.split('/'))),snapshots=await Promise.all(refs.map(ref=>tx.get(ref)));
+   for(let i=0;i<all.length;i++){
+    const snap=snapshots[i],key=all[i];if(!snap.exists())throw new Error('missing-library');
+    const ids=snap.data().routineIds;
+    if(ids!==undefined&&!Array.isArray(ids))throw new Error('invalid-dependency');
+    if(previous.has(key)!==Boolean(ids?.includes(record.id)))throw new Error('invalid-dependency');
+   }
    if(!valid())throw new Error('session-changed');
-   tx.set(record,{name,nameNormalized,items,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});tx.set(reservation,{routineId:record.id});
-   refs.forEach(ref=>tx.update(ref,{routineIds:sdk.arrayUnion(record.id)}));
+   if(editing){tx.update(record,{name,nameNormalized,items,updatedAt:sdk.serverTimestamp()});if(oldReservation.path!==reservation.path){tx.delete(oldReservation);tx.set(reservation,{routineId:record.id});}}
+   else{tx.set(record,{name,nameNormalized,items,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});tx.set(reservation,{routineId:record.id});}
+   all.forEach((key,i)=>{if(next.has(key)&&!previous.has(key))tx.update(refs[i],{routineIds:sdk.arrayUnion(record.id)});else if(previous.has(key)&&!next.has(key))tx.update(refs[i],{routineIds:sdk.arrayRemove(record.id)});});
   });
-  if(valid()){resetRoutineForm();routineStatus.textContent='Routine saved successfully: '+name;await loadRoutines();}
- }catch(error){if(valid())routineStatus.textContent=error.message==='duplicate-routine'?'A routine with this name already exists.':error.message==='missing-library'?'An exercise or scheme was deleted. Cancel and reopen the form.':error.message==='invalid-dependency'?'Library dependency information is inconsistent. No routine saved.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
+  if(valid()){resetRoutineForm();routineStatus.textContent=(editing?'Routine updated successfully: ':'Routine saved successfully: ')+name;await loadRoutines();}
+ }catch(error){if(valid())routineStatus.textContent=error.message==='duplicate-routine'?'A routine with this name already exists.':error.message==='routine-changed'?'This routine changed on another device. Cancel, refresh and edit again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.message==='missing-library'?'An exercise or scheme was deleted. Cancel and reopen the form.':error.message==='invalid-dependency'?'Library dependency information is inconsistent. No routine saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and refresh before retrying.';}
  finally{routineBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);}
 });
 window.addEventListener('offline',()=>{if(!routineBusy){resetRoutineForm();routineStatus.textContent='Internet connection required to manage routines.';}});
@@ -467,6 +487,7 @@ async function loadRoutines(){
     heading.textContent=ex?.name||'Missing exercise';weight.textContent=typeof ex?.currentWeight==='number'&&Number.isFinite(ex.currentWeight)&&ex.currentWeight>=0?weightFormat.format(ex.currentWeight)+' lbs.':'Weight unavailable';schemeName.textContent=scheme?.name||'Missing scheme';reps.textContent=scheme?.setsReps||'Sets and reps unavailable';reps.className='saved-routine-reps';li.append(heading,weight,schemeName,reps);list.append(li);
    }
    if(!items.length){const warning=document.createElement('p');warning.textContent='No valid exercise assignments found.';card.append(warning);}else card.append(list);
+   const edit=routineButton('Edit',()=>openRoutineForm(record),!Array.isArray(record.items)||!record.items.length);edit.className='edit-routine';edit.setAttribute('aria-label','Edit '+record.name);card.append(edit);
    fragment.append(card);
   }
   for(const id of expandedRoutineIds)if(!records.some(r=>r.id===id))expandedRoutineIds.delete(id);
