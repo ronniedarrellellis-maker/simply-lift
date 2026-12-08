@@ -16,3 +16,5 @@
 
 .scheme-actions{display:flex;gap:8px;flex-wrap:wrap;}
 .delete-scheme{background:transparent;color:#b91c1c;border:1px solid #b91c1c;border-radius:8px;padding:8px 14px;min-height:44px;font:inherit;cursor:pointer;}
+
+.library summary{font-size:20px;font-weight:700;cursor:pointer;min-height:44px;padding:8px 0;overflow-wrap:anywhere}.library summary:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}#add-exercise,#save-exercise{background:#2563eb;color:white;border:0;border-radius:9px;padding:10px 16px;font-weight:600}#add-exercise{margin-top:12px}#exercise-form{display:grid;gap:10px;margin-top:16px}#exercise-form h4{margin:0;font-size:18px}#exercise-form label{font-weight:600}#exercise-form input{font:inherit;width:100%;min-width:0;min-height:48px;padding:12px;border:1px solid #aeb8c8;border-radius:9px}#cancel-exercise{background:white;color:#2563eb;border:1px solid #aeb8c8;border-radius:9px;padding:10px 16px}#exercise-status{overflow-wrap:anywhere}#exercise-status:empty{display:none}button:disabled{opacity:.6;cursor:default}

@@ -24,7 +24,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;resetSchemeForm();clearSchemeList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;resetSchemeForm();resetExerciseForm();clearSchemeList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -106,10 +106,10 @@ const cancelScheme=document.getElementById('cancel-scheme');
 let schemeBusy=false, schemeEpoch=0, editingScheme=null;
 const schemeFormTitle=document.getElementById("scheme-form-title");
 function resetSchemeForm(){schemeEpoch++;editingScheme=null;schemeFormTitle.textContent="Add Scheme";saveScheme.textContent="Save Scheme";schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='';}
-addScheme.addEventListener('click',()=>{if(!authorized||schemeBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();schemeForm.hidden=false;schemeName.focus();});
-cancelScheme.addEventListener('click',()=>{if(!schemeBusy)resetSchemeForm();});
+addScheme.addEventListener('click',()=>{if(!authorized||schemeBusy||exerciseBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();schemeForm.hidden=false;schemeName.focus();});
+cancelScheme.addEventListener('click',()=>{if(!schemeBusy&&!exerciseBusy)resetSchemeForm();});
 schemeForm.addEventListener('submit',async e=>{
- e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy)return;
+ e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy||exerciseBusy)return;
  const name=schemeName.value.trim(), setsReps=schemeReps.value.trim();
  if(!name||!setsReps){schemeStatus.textContent='Both fields are required.';return;}
  if(name.length>50||setsReps.length>100){schemeStatus.textContent='Name must be at most 50 characters and sets and reps at most 100.';return;}
@@ -177,7 +177,7 @@ async function loadSchemes(){
    const item=document.createElement('li'), name=document.createElement('strong'), reps=document.createElement('span');
    name.textContent=record.name;reps.textContent=record.setsReps;
    const edit=document.createElement('button');edit.type='button';edit.className='edit-scheme';edit.textContent='Edit';edit.setAttribute('aria-label','Edit '+record.name);
-   edit.addEventListener('click',()=>{if(!authorized||schemeBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();editingScheme=record;schemeFormTitle.textContent='Edit Scheme';saveScheme.textContent='Save Changes';schemeName.value=record.name;schemeReps.value=record.setsReps;schemeForm.hidden=false;schemeForm.scrollIntoView({block:'nearest'});schemeName.focus();});
+   edit.addEventListener('click',()=>{if(!authorized||schemeBusy||exerciseBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();editingScheme=record;schemeFormTitle.textContent='Edit Scheme';saveScheme.textContent='Save Changes';schemeName.value=record.name;schemeReps.value=record.setsReps;schemeForm.hidden=false;schemeForm.scrollIntoView({block:'nearest'});schemeName.focus();});
    const remove=document.createElement('button');remove.type='button';remove.className='delete-scheme';remove.textContent='Delete';remove.setAttribute('aria-label','Delete '+record.name);
    remove.addEventListener('click',()=>deleteScheme(record));
    const actions=document.createElement('div');actions.className='scheme-actions';actions.append(edit,remove);
@@ -190,7 +190,7 @@ async function loadSchemes(){
 }
 // Phase 5E: delete the record and its reservation atomically.
 async function deleteScheme(record){
- if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy)return;
+ if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy||exerciseBusy)return;
  if(!navigator.onLine){schemeStatus.textContent='Internet connection required to delete schemes.';return;}
  if(!window.confirm('Delete '+record.name+'? This action cannot be undone.'))return;
  resetSchemeForm();const epoch=schemeEpoch;
@@ -222,4 +222,59 @@ async function deleteScheme(record){
 refreshSchemes.addEventListener('click',loadSchemes);
 window.addEventListener('offline',()=>clearSchemeList('Internet connection required to view saved schemes.'));
 window.addEventListener('online',()=>{if(authorized&&!document.getElementById('setup').hidden)loadSchemes();});
+// Phase 6B: create exercises and unique name reservations atomically.
+const exerciseForm=document.getElementById('exercise-form');
+const exerciseName=document.getElementById('exercise-name');
+const exerciseWeight=document.getElementById('exercise-weight');
+const exerciseIncrement=document.getElementById('exercise-increment');
+const exerciseStatus=document.getElementById('exercise-status');
+const addExercise=document.getElementById('add-exercise');
+const cancelExercise=document.getElementById('cancel-exercise');
+const saveExercise=document.getElementById('save-exercise');
+let exerciseBusy=false,exerciseEpoch=0;
+function resetExerciseForm(){exerciseEpoch++;exerciseForm.reset();exerciseForm.hidden=true;exerciseStatus.textContent='';}
+function parseWeight(raw){
+ const value=raw.trim();
+ if(!/^(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$/.test(value))return null;
+ const [whole,fraction='']=value.split('.');
+ const cents=BigInt(whole||'0')*100n+BigInt(fraction.padEnd(2,'0'));
+ if(cents>BigInt(Number.MAX_SAFE_INTEGER))return null;
+ const number=Number(cents)/100;
+ if(!Number.isFinite(number)||BigInt(Math.round(number*100))!==cents)return null;
+ return number;
+}
+addExercise.addEventListener('click',()=>{
+ if(!authorized||exerciseBusy||schemeBusy)return;
+ if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to manage exercises.';return;}
+ resetExerciseForm();exerciseForm.hidden=false;exerciseName.focus();
+});
+cancelExercise.addEventListener('click',()=>{if(!exerciseBusy)resetExerciseForm();});
+exerciseForm.addEventListener('submit',async e=>{
+ e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy)return;
+ const name=exerciseName.value.trim(),currentWeight=parseWeight(exerciseWeight.value),weeklyIncrement=parseWeight(exerciseIncrement.value);
+ if(!name||name.length>50){exerciseStatus.textContent='Exercise name is required and must be at most 50 characters.';return;}
+ if(currentWeight===null||weeklyIncrement===null){exerciseStatus.textContent='Enter both weights as nonnegative numbers with up to two decimal places.';return;}
+ if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to save exercises.';return;}
+ const nameNormalized=name.normalize('NFC').toLowerCase(),epoch=exerciseEpoch;
+ const valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===exerciseEpoch;
+ exerciseBusy=true;
+ const controls=[addExercise,cancelExercise,saveExercise,exerciseName,exerciseWeight,exerciseIncrement,signOutButton,addScheme,saveScheme,cancelScheme];
+ controls.forEach(c=>c.disabled=true);exerciseStatus.textContent='Saving exercise…';
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  if(!valid())return;
+  const db=sdk.getFirestore(auth.app),base=['users',ownerUID];
+  const record=sdk.doc(sdk.collection(db,...base,'exercises'));
+  const reservation=sdk.doc(db,...base,'exerciseNames','n_'+encodeURIComponent(nameNormalized));
+  await sdk.runTransaction(db,async tx=>{
+   if(!valid())throw new Error('session-changed');
+   if((await tx.get(reservation)).exists())throw new Error('duplicate-exercise');
+   if(!valid())throw new Error('session-changed');
+   tx.set(record,{name,nameNormalized,currentWeight,weeklyIncrement,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
+   tx.set(reservation,{exerciseId:record.id});
+  });
+  if(valid()){resetExerciseForm();exerciseStatus.textContent='Exercise saved successfully: '+name;}
+ }catch(error){if(valid())exerciseStatus.textContent=error.message==='duplicate-exercise'?'An exercise with this name already exists.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
+ finally{exerciseBusy=false;controls.forEach(c=>c.disabled=false);}
+});
 startAuthentication();
