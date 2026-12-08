@@ -4,11 +4,11 @@ const today=()=> (new Date().getDay()+6)%7;
 let selected=today();
 const days=document.getElementById('days');
 function selectDay(i){selected=i;document.getElementById('day-name').textContent=names[i];Array.from(days.children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));}
-names.forEach((name,i)=>{const b=document.createElement('button');b.type='button';b.textContent=name.slice(0,3);b.setAttribute('aria-label',name);b.addEventListener('click',()=>selectDay(i));days.append(b);});
+names.forEach((name,i)=>{const b=document.createElement('button');b.type='button';b.textContent=name.slice(0,3);b.setAttribute('aria-label',name);b.addEventListener('click',()=>{if(authorized){selectDay(i);loadWorkout();}});days.append(b);});
 selectDay(selected);
 let authorized=false;
 const tabs=document.querySelectorAll('nav button');
-tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='setup'){loadSchemes();loadExercises();}if(b.dataset.page==='routines'){loadRoutines();loadSchedule();}}));
+tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='workout')loadWorkout();else clearWorkout();if(b.dataset.page==='setup'){loadSchemes();loadExercises();}if(b.dataset.page==='routines'){loadRoutines();loadSchedule();}}));
 const status=document.getElementById('cache-status');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{status.textContent='Application cache ready';}).catch(()=>{status.textContent='Application cache unavailable';});}else{status.textContent='Application cache unsupported';}
 
@@ -24,8 +24,8 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;resetSchedule();clearScheduleView();resetRoutineForm();clearRoutineList();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
-function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
+function lockApp(){authorized=false;clearWorkout();resetSchedule();clearScheduleView();resetRoutineForm();clearRoutineList();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;selectDay(today());document.querySelector('[data-page="workout"]').click();}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
  if(initializing)return;initializing=true;retry.hidden=true;signIn.disabled=true;forgot.disabled=true;loginStatus.textContent='Connecting to Firebase…';
@@ -615,4 +615,45 @@ async function loadSchedule(){
 refreshSchedule.addEventListener('click',()=>{loadSchedule();loadRoutines();});
 window.addEventListener('offline',()=>clearScheduleView('Internet connection required to view saved schedule.'));
 window.addEventListener('online',()=>{if(authorized&&!document.getElementById('routines').hidden)loadSchedule();});
+// Phase 9B: read-only workout retrieval, with server-only reads.
+const workoutTitle=document.getElementById('workout-title'),workoutCount=document.getElementById('workout-count'),workoutStatus=document.getElementById('workout-status'),workoutItems=document.getElementById('workout-items'),refreshWorkout=document.getElementById('refresh-workout');
+let workoutRequest=0;
+function clearWorkout(message=''){
+ workoutRequest++;workoutTitle.hidden=true;workoutTitle.textContent='';workoutCount.textContent='';workoutItems.replaceChildren();workoutStatus.textContent=message;refreshWorkout.disabled=false;
+}
+const workoutText=(tag,value,className)=>{const el=document.createElement(tag);el.textContent=value;if(className)el.className=className;return el;};
+const validWorkoutId=id=>typeof id==='string'&&id.length>0&&!id.includes('/');
+async function loadWorkout(){
+ if(!authorized||auth?.currentUser?.uid!==ownerUID||document.getElementById('workout').hidden)return;
+ clearWorkout(navigator.onLine?'Loading workout…':'Internet connection required to view workout.');if(!navigator.onLine)return;
+ const request=workoutRequest,day=selected;refreshWorkout.disabled=true;
+ const valid=()=>request===workoutRequest&&selected===day&&authorized&&auth?.currentUser?.uid===ownerUID&&navigator.onLine&&!document.getElementById('workout').hidden;
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;
+  const db=sdk.getFirestore(auth.app),base=['users',ownerUID];
+  const read=(collection,id)=>sdk.getDocFromServer(sdk.doc(db,...base,collection,id));
+  const weekly=await read('schedules','weekly');if(!valid())return;
+  if(!weekly.exists()){workoutStatus.textContent='No weekly schedule yet. Open Routines to create one.';return;}
+  const schedule=weekly.data();if(!validSchedule(schedule)){workoutStatus.textContent='Weekly schedule is inconsistent. Check your schedule and refresh.';return;}
+  const id=schedule[weekdays[day]];
+  if(id===null){workoutTitle.textContent='Rest Day';workoutTitle.hidden=false;workoutCount.textContent='0 exercises';workoutStatus.textContent='No workout scheduled for this day.';return;}
+  if(!validWorkoutId(id)){workoutStatus.textContent='Invalid routine reference. Check your schedule.';return;}
+  const routine=await read('routines',id);if(!valid())return;
+  if(!routine.exists()){workoutStatus.textContent='Scheduled routine is missing. Check your weekly schedule.';return;}
+  const data=routine.data();if(typeof data.name!=='string'||!data.name.trim()||!Array.isArray(data.items)||!data.items.length||data.items.some(x=>!x||!validWorkoutId(x.exerciseId)||!validWorkoutId(x.schemeId))||new Set(data.items.map(x=>x.exerciseId)).size!==data.items.length){workoutStatus.textContent='Routine data is inconsistent. Check your Routine Library.';return;}
+  const exIds=[...new Set(data.items.map(x=>x.exerciseId))],scIds=[...new Set(data.items.map(x=>x.schemeId))];
+  const [exDocs,scDocs]=await Promise.all([Promise.all(exIds.map(id=>read('exercises',id))),Promise.all(scIds.map(id=>read('schemes',id)))]);if(!valid())return;
+  const exercises=new Map(exDocs.filter(x=>x.exists()).map(x=>[x.id,x.data()])),schemes=new Map(scDocs.filter(x=>x.exists()).map(x=>[x.id,x.data()]));
+  const fragment=document.createDocumentFragment();let invalid=0;
+  for(const item of data.items){const ex=exercises.get(item.exerciseId),sc=schemes.get(item.schemeId);const name=typeof ex?.name==='string'&&ex.name.trim()?ex.name:null;const weight=typeof ex?.currentWeight==='number'&&Number.isFinite(ex.currentWeight)&&ex.currentWeight>=0?weightFormat.format(ex.currentWeight)+' lbs.':null;const reps=typeof sc?.setsReps==='string'&&sc.setsReps.trim()?sc.setsReps:null;
+   const card=document.createElement('article');card.className='panel workout-card';card.append(workoutText('h3',name||'Missing or invalid exercise'));
+   const values=document.createElement('div');values.className='workout-values';for(const [label,value] of [['Current weight',weight||'Weight unavailable'],['Sets & reps',reps||'Sets and reps unavailable']]){const cell=document.createElement('div');cell.append(workoutText('p',label,'workout-label'),workoutText('strong',value,'workout-value'));values.append(cell);}card.append(values);if(!name||!weight||!reps){invalid++;card.append(workoutText('p','Library reference missing or invalid.','workout-warning'));}fragment.append(card);
+  }
+  workoutTitle.textContent=data.name;workoutTitle.hidden=false;workoutCount.textContent=data.items.length+(data.items.length===1?' exercise':' exercises');workoutItems.replaceChildren(fragment);workoutStatus.textContent=invalid?'Warning: '+invalid+' exercise card(s) have missing or invalid library data.':'Workout loaded. Met Reps saving will be added in Phase 9D.';
+ }catch(error){if(valid())workoutStatus.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load workout. Reconnect and select Refresh.';}
+ finally{if(request===workoutRequest)refreshWorkout.disabled=false;}
+}
+refreshWorkout.addEventListener('click',loadWorkout);
+window.addEventListener('offline',()=>clearWorkout('Internet connection required to view workout.'));
+window.addEventListener('online',()=>{if(authorized&&!document.getElementById('workout').hidden)loadWorkout();});
 startAuthentication();
