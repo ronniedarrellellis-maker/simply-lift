@@ -1,14 +1,16 @@
 'use strict';
 const names=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 const today=()=> (new Date().getDay()+6)%7;
-let selected=today();
+let selected=today(),followToday=true,lastLocalDate=localDateKey();
+function localDateKey(){const d=new Date();return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;}
 const days=document.getElementById('days');
-function selectDay(i){selected=i;document.getElementById('day-name').textContent=names[i];Array.from(days.children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));}
-names.forEach((name,i)=>{const b=document.createElement('button');b.type='button';b.textContent=name.slice(0,3);b.setAttribute('aria-label',name);b.addEventListener('click',()=>{if(authorized){selectDay(i);loadWorkout();}});days.append(b);});
+function selectDay(i){selected=i;const current=today();document.getElementById('day-name').textContent=names[i]+(i===current?' · Today':'');Array.from(days.children).forEach((b,j)=>{b.setAttribute('aria-pressed',String(i===j));b.textContent=names[j].slice(0,3);b.setAttribute('aria-label',names[j]+(j===current?', today':''));if(j===current)b.setAttribute('aria-current','date');else b.removeAttribute('aria-current');});}
+function syncLocalDay(){const key=localDateKey(),changed=key!==lastLocalDate;lastLocalDate=key;const previous=selected;selectDay(followToday?today():selected);return changed||previous!==selected;}
+names.forEach((name,i)=>{const b=document.createElement('button');b.type='button';b.textContent=name.slice(0,3);b.setAttribute('aria-label',name);b.addEventListener('click',()=>{if(authorized){followToday=i===today();selectDay(i);loadWorkout();}});days.append(b);});
 selectDay(selected);
 let authorized=false;
 const tabs=document.querySelectorAll('nav button');
-tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='workout')loadWorkout();else clearWorkout();if(b.dataset.page==='setup'){loadSchemes();loadExercises();}if(b.dataset.page==='routines'){loadRoutines();loadSchedule();}}));
+tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='workout'){syncLocalDay();loadWorkout();}else clearWorkout();if(b.dataset.page==='setup'){loadSchemes();loadExercises();}if(b.dataset.page==='routines'){loadRoutines();loadSchedule();}}));
 const status=document.getElementById('cache-status');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{status.textContent='Application cache ready';}).catch(()=>{status.textContent='Application cache unavailable';});}else{status.textContent='Application cache unsupported';}
 
@@ -25,7 +27,7 @@ const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
 function lockApp(){authorized=false;clearWorkout();resetSchedule();clearScheduleView();resetRoutineForm();clearRoutineList();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
-function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;selectDay(today());document.querySelector('[data-page="workout"]').click();}
+function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;followToday=true;syncLocalDay();document.querySelector('[data-page="workout"]').click();}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
  if(initializing)return;initializing=true;retry.hidden=true;signIn.disabled=true;forgot.disabled=true;loginStatus.textContent='Connecting to Firebase…';
@@ -625,6 +627,7 @@ const workoutText=(tag,value,className)=>{const el=document.createElement(tag);e
 const validWorkoutId=id=>typeof id==='string'&&id.length>0&&!id.includes('/');
 async function loadWorkout(){
  if(!authorized||auth?.currentUser?.uid!==ownerUID||document.getElementById('workout').hidden)return;
+ syncLocalDay();
  clearWorkout(navigator.onLine?'Loading workout…':'Internet connection required to view workout.');if(!navigator.onLine)return;
  const request=workoutRequest,day=selected;refreshWorkout.disabled=true;
  const valid=()=>request===workoutRequest&&selected===day&&authorized&&auth?.currentUser?.uid===ownerUID&&navigator.onLine&&!document.getElementById('workout').hidden;
@@ -633,10 +636,10 @@ async function loadWorkout(){
   const db=sdk.getFirestore(auth.app),base=['users',ownerUID];
   const read=(collection,id)=>sdk.getDocFromServer(sdk.doc(db,...base,collection,id));
   const weekly=await read('schedules','weekly');if(!valid())return;
-  if(!weekly.exists()){workoutStatus.textContent='No weekly schedule yet. Open Routines to create one.';return;}
+  if(!weekly.exists()){workoutTitle.textContent='Weekly schedule not set up';workoutTitle.hidden=false;workoutStatus.textContent='Create your weekly schedule in Routines to see your workouts.';const link=workoutText('button','Open Routines','workout-setup-link');link.type='button';link.addEventListener('click',()=>document.querySelector('[data-page="routines"]').click());workoutItems.append(link);return;}
   const schedule=weekly.data();if(!validSchedule(schedule)){workoutStatus.textContent='Weekly schedule is inconsistent. Check your schedule and refresh.';return;}
   const id=schedule[weekdays[day]];
-  if(id===null){workoutTitle.textContent='Rest Day';workoutTitle.hidden=false;workoutCount.textContent='0 exercises';workoutStatus.textContent='No workout scheduled for this day.';return;}
+  if(id===null){workoutTitle.textContent='Rest Day';workoutTitle.hidden=false;workoutCount.textContent='0 exercises';workoutStatus.textContent='No workout scheduled for this day.';workoutItems.append(workoutText('div','Rest Day','workout-rest'));workoutItems.lastChild.textContent='Enjoy your rest day.';return;}
   if(!validWorkoutId(id)){workoutStatus.textContent='Invalid routine reference. Check your schedule.';return;}
   const routine=await read('routines',id);if(!valid())return;
   if(!routine.exists()){workoutStatus.textContent='Scheduled routine is missing. Check your weekly schedule.';return;}
@@ -654,6 +657,12 @@ async function loadWorkout(){
  finally{if(request===workoutRequest)refreshWorkout.disabled=false;}
 }
 refreshWorkout.addEventListener('click',loadWorkout);
+document.getElementById('workout-today').addEventListener('click',()=>{if(!authorized)return;followToday=true;syncLocalDay();loadWorkout();});
+function checkWorkoutDate(){if(!authorized)return;const changed=syncLocalDay();if(changed&&!document.getElementById('workout').hidden)loadWorkout();}
+window.addEventListener('focus',checkWorkoutDate);
+window.addEventListener('pageshow',checkWorkoutDate);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkWorkoutDate();});
+setInterval(()=>{if(!document.hidden)checkWorkoutDate();},30000);
 window.addEventListener('offline',()=>clearWorkout('Internet connection required to view workout.'));
 window.addEventListener('online',()=>{if(authorized&&!document.getElementById('workout').hidden)loadWorkout();});
 startAuthentication();
