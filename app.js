@@ -8,7 +8,7 @@ names.forEach((name,i)=>{const b=document.createElement('button');b.type='button
 selectDay(selected);
 let authorized=false;
 const tabs=document.querySelectorAll('nav button');
-tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);}));
+tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='setup')loadSchemes();}));
 const status=document.getElementById('cache-status');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{status.textContent='Application cache ready';}).catch(()=>{status.textContent='Application cache unavailable';});}else{status.textContent='Application cache unsupported';}
 
@@ -24,7 +24,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;resetSchemeForm();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;resetSchemeForm();clearSchemeList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -130,8 +130,43 @@ schemeForm.addEventListener('submit',async e=>{
    tx.set(record,{name,nameNormalized,setsReps,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
    tx.set(reservation,{schemeId:record.id});
   });
-  if(epoch===schemeEpoch){schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='Scheme saved successfully: '+name;}
+  if(epoch===schemeEpoch){schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='Scheme saved successfully: '+name;await loadSchemes();}
  }catch(error){if(epoch===schemeEpoch)schemeStatus.textContent=error.message==='duplicate-scheme'?'A scheme with this name already exists.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
  finally{schemeBusy=false;saveScheme.disabled=cancelScheme.disabled=addScheme.disabled=signOutButton.disabled=schemeName.disabled=schemeReps.disabled=false;}
 });
+// Phase 5C: server-only reads; never show stale data as current.
+const schemeList=document.getElementById('scheme-list');
+const schemeCount=document.getElementById('scheme-count');
+const refreshSchemes=document.getElementById('refresh-schemes');
+let listRequest=0;
+function clearSchemeList(message='Open Setup to load schemes.'){
+ listRequest++;schemeList.replaceChildren();schemeCount.textContent=message;refreshSchemes.disabled=false;
+}
+async function loadSchemes(){
+ if(!authorized||auth?.currentUser?.uid!==ownerUID)return;
+ clearSchemeList(navigator.onLine?'Loading schemes…':'Internet connection required to view saved schemes.');
+ if(!navigator.onLine)return;
+ const request=listRequest;
+ refreshSchemes.disabled=true;
+ const valid=()=>request===listRequest&&authorized&&auth?.currentUser?.uid===ownerUID;
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  if(!valid())return;
+  const snapshot=await sdk.getDocsFromServer(sdk.collection(sdk.getFirestore(auth.app),'users',ownerUID,'schemes'));
+  if(!valid())return;
+  const records=snapshot.docs.map(d=>({id:d.id,...d.data()}));
+  records.sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.id.localeCompare(b.id));
+  const fragment=document.createDocumentFragment();
+  for(const record of records){
+   const item=document.createElement('li'), name=document.createElement('strong'), reps=document.createElement('span');
+   name.textContent=record.name;reps.textContent=record.setsReps;item.append(name,reps);fragment.append(item);
+  }
+  schemeList.replaceChildren(fragment);
+  schemeCount.textContent=records.length?`${records.length} saved scheme${records.length===1?'':'s'}`:'No schemes yet. Select Add Scheme to create your first scheme.';
+ }catch(error){if(valid())schemeCount.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load schemes. Reconnect and select Refresh.';}
+ finally{if(valid())refreshSchemes.disabled=false;}
+}
+refreshSchemes.addEventListener('click',loadSchemes);
+window.addEventListener('offline',()=>clearSchemeList('Internet connection required to view saved schemes.'));
+window.addEventListener('online',()=>{if(authorized&&!document.getElementById('setup').hidden)loadSchemes();});
 startAuthentication();
