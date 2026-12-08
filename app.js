@@ -24,7 +24,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;resetSchemeForm();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -94,4 +94,44 @@ async function startAuthentication(){
 const connectionStatus=document.getElementById('connection-status');
 function showConnection(){connectionStatus.textContent=navigator.onLine?'Network available':'Offline — server operations require internet';}
 window.addEventListener('online',showConnection);window.addEventListener('offline',showConnection);showConnection();
+// Phase 5B: online-only scheme creation. A separate name reservation makes
+// duplicate prevention atomic across devices, while scheme IDs remain stable.
+const schemeForm=document.getElementById('scheme-form');
+const schemeName=document.getElementById('scheme-name');
+const schemeReps=document.getElementById('scheme-reps');
+const schemeStatus=document.getElementById('scheme-status');
+const addScheme=document.getElementById('add-scheme');
+const saveScheme=document.getElementById('save-scheme');
+const cancelScheme=document.getElementById('cancel-scheme');
+let schemeBusy=false, schemeEpoch=0;
+function resetSchemeForm(){schemeEpoch++;schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='';}
+addScheme.addEventListener('click',()=>{if(!authorized||schemeBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}schemeForm.reset();schemeForm.hidden=false;schemeStatus.textContent='';schemeName.focus();});
+cancelScheme.addEventListener('click',()=>{if(!schemeBusy)resetSchemeForm();});
+schemeForm.addEventListener('submit',async e=>{
+ e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy)return;
+ const name=schemeName.value.trim(), setsReps=schemeReps.value.trim();
+ if(!name||!setsReps){schemeStatus.textContent='Both fields are required.';return;}
+ if(name.length>50||setsReps.length>100){schemeStatus.textContent='Name must be at most 50 characters and sets and reps at most 100.';return;}
+ if(!navigator.onLine){schemeStatus.textContent='Internet connection required to save schemes.';return;}
+ const nameNormalized=name.normalize('NFC').toLowerCase();
+ const epoch=schemeEpoch;
+ schemeBusy=true;saveScheme.disabled=cancelScheme.disabled=addScheme.disabled=signOutButton.disabled=schemeName.disabled=schemeReps.disabled=true;
+ schemeStatus.textContent='Saving scheme…';
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  if(!authorized||auth.currentUser?.uid!==ownerUID||epoch!==schemeEpoch)return;
+  const db=sdk.getFirestore(auth.app);
+  const base=['users',ownerUID];
+  const record=sdk.doc(sdk.collection(db,...base,'schemes'));
+  const reservation=sdk.doc(db,...base,'schemeNames','n_'+encodeURIComponent(nameNormalized));
+  await sdk.runTransaction(db,async tx=>{
+   if(!authorized||auth.currentUser?.uid!==ownerUID||epoch!==schemeEpoch)throw new Error('session-changed');
+   if((await tx.get(reservation)).exists())throw new Error('duplicate-scheme');
+   tx.set(record,{name,nameNormalized,setsReps,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
+   tx.set(reservation,{schemeId:record.id});
+  });
+  if(epoch===schemeEpoch){schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='Scheme saved successfully: '+name;}
+ }catch(error){if(epoch===schemeEpoch)schemeStatus.textContent=error.message==='duplicate-scheme'?'A scheme with this name already exists.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
+ finally{schemeBusy=false;saveScheme.disabled=cancelScheme.disabled=addScheme.disabled=signOutButton.disabled=schemeName.disabled=schemeReps.disabled=false;}
+});
 startAuthentication();
