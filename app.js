@@ -300,7 +300,7 @@ exerciseForm.addEventListener('submit',async e=>{
     if(renamed&&(await tx.get(reservation)).exists())throw new Error('duplicate-exercise');
     if(!valid())throw new Error('session-changed');
     if(renamed){tx.delete(oldReservation);tx.set(reservation,{exerciseId:record.id});}
-    tx.update(record,{name,nameNormalized,currentWeight,weeklyIncrement,updatedAt:sdk.serverTimestamp()});
+    tx.update(record,{name,nameNormalized,currentWeight,weeklyIncrement,updatedAt:sdk.serverTimestamp(),...(old.currentWeight!==currentWeight||old.weeklyIncrement!==weeklyIncrement?{metReps:false,progressionDueDate:null}:{})});
    }else{
     if((await tx.get(reservation)).exists())throw new Error('duplicate-exercise');
     if(!valid())throw new Error('session-changed');
@@ -620,8 +620,28 @@ window.addEventListener('online',()=>{if(authorized&&!document.getElementById('r
 // Phase 9B: read-only workout retrieval, with server-only reads.
 const workoutTitle=document.getElementById('workout-title'),workoutCount=document.getElementById('workout-count'),workoutStatus=document.getElementById('workout-status'),workoutItems=document.getElementById('workout-items'),refreshWorkout=document.getElementById('refresh-workout');
 let workoutRequest=0;
+const pendingMet=new Set();
+function nextMonday(d=new Date()){const n=new Date(d.getFullYear(),d.getMonth(),d.getDate());n.setDate(n.getDate()+7-(n.getDay()+6)%7);return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`;}
+function eligibilityValid(ex){return ex&&(ex.metReps===undefined||ex.metReps===false?ex.progressionDueDate==null:ex.metReps===true&&typeof ex.progressionDueDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(ex.progressionDueDate));}
+async function saveMet(sdk,db,day,routineId,routine,item,ex,sc,checked,request){
+ const key=item.exerciseId;if(pendingMet.has(key))return;pendingMet.add(key);
+ const active=()=>authorized&&auth?.currentUser?.uid===ownerUID&&navigator.onLine;
+ const visible=()=>active()&&request===workoutRequest&&!document.getElementById('workout').hidden;
+ const base=['users',ownerUID],ref=(c,id)=>sdk.doc(db,...base,c,id),due=nextMonday();let message='Met Reps saved.';
+ try{if(!visible())throw new Error('stale');await sdk.runTransaction(db,async tx=>{
+ if(!active())throw new Error('stale');
+ const [e,c,r,w]=await Promise.all([tx.get(ref('exercises',key)),tx.get(ref('schemes',item.schemeId)),tx.get(ref('routines',routineId)),tx.get(ref('schedules','weekly'))]);
+ if(!e.exists()||!c.exists()||!r.exists()||!w.exists())throw new Error('stale');
+ const old=e.data(),scheme=c.data(),rr=r.data();
+ if(!eligibilityValid(old)||!old.updatedAt?.isEqual(ex.updatedAt)||old.currentWeight!==ex.currentWeight||old.weeklyIncrement!==ex.weeklyIncrement||old.metReps!==ex.metReps||old.progressionDueDate!==ex.progressionDueDate||!scheme.updatedAt?.isEqual(sc.updatedAt)||scheme.setsReps!==sc.setsReps||!rr.updatedAt?.isEqual(routine.updatedAt)||!rr.items?.some(x=>x.exerciseId===key&&x.schemeId===item.schemeId)||w.data()[weekdays[day]]!==routineId||!active())throw new Error('stale');
+ if(Boolean(old.metReps)!==checked)tx.update(ref('exercises',key),{metReps:checked,progressionDueDate:checked?due:null,updatedAt:sdk.serverTimestamp()});
+ });message=checked?'Met Reps saved.':'Met Reps cleared.';
+ }catch(error){message=error.message==='stale'?'Workout changed. Review refreshed information before trying again.':'Save could not be confirmed. Review refreshed status before retrying.';}
+ finally{pendingMet.delete(key);if(active()&&!document.getElementById('workout').hidden){await loadWorkout();if(active()&&!document.getElementById('workout').hidden)document.getElementById('met-save-status').textContent=message;}}
+}
+
 function clearWorkout(message=''){
- workoutRequest++;workoutTitle.hidden=true;workoutTitle.textContent='';workoutCount.textContent='';workoutItems.replaceChildren();workoutStatus.textContent=message;refreshWorkout.disabled=false;
+ workoutRequest++;workoutTitle.hidden=true;workoutTitle.textContent='';workoutCount.textContent='';workoutItems.replaceChildren();workoutStatus.textContent=message;document.getElementById('met-save-status').textContent='';refreshWorkout.disabled=false;
 }
 const workoutText=(tag,value,className)=>{const el=document.createElement(tag);el.textContent=value;if(className)el.className=className;return el;};
 const validWorkoutId=id=>typeof id==='string'&&id.length>0&&!id.includes('/');
@@ -650,9 +670,9 @@ async function loadWorkout(){
   const fragment=document.createDocumentFragment();let invalid=0;
   for(const item of data.items){const ex=exercises.get(item.exerciseId),sc=schemes.get(item.schemeId);const name=typeof ex?.name==='string'&&ex.name.trim()?ex.name:null;const weight=typeof ex?.currentWeight==='number'&&Number.isFinite(ex.currentWeight)&&ex.currentWeight>=0?weightFormat.format(ex.currentWeight)+' lbs.':null;const reps=typeof sc?.setsReps==='string'&&sc.setsReps.trim()?sc.setsReps:null;
    const card=document.createElement('article');card.className='panel workout-card';card.append(workoutText('h3',name||'Missing or invalid exercise'));
-   const values=document.createElement('div');values.className='workout-values';for(const [label,value] of [['Current weight',weight||'Weight unavailable'],['Sets & reps',reps||'Sets and reps unavailable']]){const cell=document.createElement('div');cell.append(workoutText('p',label,'workout-label'),workoutText('strong',value,'workout-value'));values.append(cell);}card.append(values);if(!name||!weight||!reps){invalid++;card.append(workoutText('p','Library reference missing or invalid.','workout-warning'));}fragment.append(card);
+   const values=document.createElement('div');values.className='workout-values';for(const [label,value] of [['Current weight',weight||'Weight unavailable'],['Sets & reps',reps||'Sets and reps unavailable']]){const cell=document.createElement('div');cell.append(workoutText('p',label,'workout-label'),workoutText('strong',value,'workout-value'));values.append(cell);}card.append(values);if(!name||!weight||!reps){invalid++;card.append(workoutText('p','Library reference missing or invalid.','workout-warning'));}else if(eligibilityValid(ex)&&typeof ex.weeklyIncrement==='number'&&Number.isFinite(ex.weeklyIncrement)&&ex.weeklyIncrement>=0){const label=document.createElement('label');label.className='met-reps';const check=document.createElement('input');check.type='checkbox';check.checked=ex.metReps===true;check.disabled=pendingMet.has(item.exerciseId);label.append(check,document.createTextNode('Met Reps'));card.append(label);const note=workoutText('p',check.checked?'Eligible · due '+ex.progressionDueDate:'','met-note');card.append(note);check.addEventListener('change',()=>{const desired=check.checked;check.checked=ex.metReps===true;check.disabled=true;note.textContent='Saving…';saveMet(sdk,db,day,id,data,item,ex,sc,desired,request);});}else{card.append(workoutText('p','Eligibility data unavailable.','workout-warning'));}fragment.append(card);
   }
-  workoutTitle.textContent=data.name;workoutTitle.hidden=false;workoutCount.textContent=data.items.length+(data.items.length===1?' exercise':' exercises');workoutItems.replaceChildren(fragment);workoutStatus.textContent=invalid?'Warning: '+invalid+' exercise card(s) have missing or invalid library data.':'Workout loaded. Met Reps saving will be added in Phase 9D.';
+  workoutTitle.textContent=data.name;workoutTitle.hidden=false;workoutCount.textContent=data.items.length+(data.items.length===1?' exercise':' exercises');workoutItems.replaceChildren(fragment);workoutStatus.textContent=invalid?'Warning: '+invalid+' exercise card(s) have missing or invalid library data.':'Workout loaded.';
  }catch(error){if(valid())workoutStatus.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load workout. Reconnect and select Refresh.';}
  finally{if(request===workoutRequest)refreshWorkout.disabled=false;}
 }
