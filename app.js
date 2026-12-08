@@ -39,13 +39,15 @@ const toggle=document.getElementById('toggle-password');
 const signIn=document.getElementById('sign-in');
 const loginStatus=document.getElementById('login-status');
 const retry=document.getElementById('retry-auth');
+const forgot=document.getElementById('forgot-password');
+const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
 function lockApp(){authorized=false;document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
- if(initializing)return;initializing=true;retry.hidden=true;signIn.disabled=true;loginStatus.textContent='Connecting to Firebase…';
+ if(initializing)return;initializing=true;retry.hidden=true;signIn.disabled=true;forgot.disabled=true;loginStatus.textContent='Connecting to Firebase…';
  try{
   const {initializeApp,getApps}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js');
   authSDK=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
@@ -58,16 +60,16 @@ async function initAuth(){
    else {lockApp();if(user){loginStatus.textContent='This account is not authorized.';try{await authSDK.signOut(auth);}catch{loginStatus.textContent='Account not authorized. Reconnect and retry.';}}}
   });
   if(auth.currentUser?.uid===ownerUID)unlockApp();
-  loginStatus.textContent='';signIn.disabled=false;
+  loginStatus.textContent='';signIn.disabled=false;forgot.disabled=false;
  }catch{lockApp();loginStatus.textContent='Unable to initialize sign-in. Connect to the internet and retry.';retry.hidden=false;}
  finally{initializing=false;}
 }
 retry.addEventListener('click',initAuth);
 form.addEventListener('submit',async e=>{
- e.preventDefault();if(!auth||signIn.disabled)return;signIn.disabled=true;loginStatus.textContent='Signing in…';
+ e.preventDefault();if(!auth||signIn.disabled)return;signIn.disabled=true;forgot.disabled=true;loginStatus.textContent='Signing in…';
  try{const result=await authSDK.signInWithEmailAndPassword(auth,document.getElementById('email').value.trim(),password.value);password.value='';if(result.user.uid!==ownerUID){lockApp();await authSDK.signOut(auth);loginStatus.textContent='This account is not authorized.';}else{loginStatus.textContent='';unlockApp();}}
  catch(error){lockApp();loginStatus.textContent=error.code==='auth/network-request-failed'?'Internet connection required. Please reconnect and retry.':error.code==='auth/too-many-requests'?'Too many attempts. Please try again later.':'Unable to sign in. Check your email and password and try again.';}
- finally{signIn.disabled=false;}
+ finally{signIn.disabled=false;forgot.disabled=false;}
 });
 const signOutButton=document.getElementById('sign-out');
 const accountStatus=document.getElementById('account-status');
@@ -81,5 +83,17 @@ signOutButton.addEventListener('click',async()=>{
   loginStatus.textContent='You have signed out.';accountStatus.textContent='';window.scrollTo(0,0);
  }catch{accountStatus.textContent='Unable to sign out. Please try again.';}
  finally{signOutButton.disabled=false;}
+});
+// Phase 4E: Firebase-hosted password recovery; never disclose account existence.
+forgot.addEventListener('click',async()=>{
+ if(!auth||forgot.disabled||signIn.disabled)return;
+ if(!email.value.trim()||!email.checkValidity()){loginStatus.textContent='Enter a valid email address to reset your password.';email.focus();return;}
+ const address=email.value.trim();
+ if(!window.confirm('Send a password reset email to '+address+'?'))return;
+ forgot.disabled=true;signIn.disabled=true;loginStatus.textContent='Requesting password reset…';
+ const generic='If an account exists for that email address, a password reset email will be sent. Check your inbox and spam folder.';
+ try{await authSDK.sendPasswordResetEmail(auth,address);loginStatus.textContent=generic;}
+ catch(error){loginStatus.textContent=error.code==='auth/user-not-found'?generic:error.code==='auth/network-request-failed'?'Internet connection required. Please reconnect and retry.':error.code==='auth/too-many-requests'?'Too many requests. Please try again later.':'Unable to request a password reset. Please try again later.';}
+ finally{forgot.disabled=false;signIn.disabled=false;}
 });
 initAuth();
