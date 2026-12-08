@@ -8,7 +8,7 @@ names.forEach((name,i)=>{const b=document.createElement('button');b.type='button
 selectDay(selected);
 let authorized=false;
 const tabs=document.querySelectorAll('nav button');
-tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='setup'){loadSchemes();loadExercises();}}));
+tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='setup'){loadSchemes();loadExercises();}if(b.dataset.page==='routines')loadRoutines();}));
 const status=document.getElementById('cache-status');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{status.textContent='Application cache ready';}).catch(()=>{status.textContent='Application cache unavailable';});}else{status.textContent='Application cache unsupported';}
 
@@ -24,7 +24,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;resetRoutineForm();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;resetRoutineForm();clearRoutineList();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -432,9 +432,49 @@ routineForm.addEventListener('submit',async e=>{
    tx.set(record,{name,nameNormalized,items,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});tx.set(reservation,{routineId:record.id});
    refs.forEach(ref=>tx.update(ref,{routineIds:sdk.arrayUnion(record.id)}));
   });
-  if(valid()){resetRoutineForm();routineStatus.textContent='Routine saved successfully: '+name;}
+  if(valid()){resetRoutineForm();routineStatus.textContent='Routine saved successfully: '+name;await loadRoutines();}
  }catch(error){if(valid())routineStatus.textContent=error.message==='duplicate-routine'?'A routine with this name already exists.':error.message==='missing-library'?'An exercise or scheme was deleted. Cancel and reopen the form.':error.message==='invalid-dependency'?'Library dependency information is inconsistent. No routine saved.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
  finally{routineBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);}
 });
 window.addEventListener('offline',()=>{if(!routineBusy){resetRoutineForm();routineStatus.textContent='Internet connection required to manage routines.';}});
+const routineList=document.getElementById('routine-list'),routineCount=document.getElementById('routine-count'),refreshRoutines=document.getElementById('refresh-routines');
+let routineListRequest=0;
+const expandedRoutineIds=new Set();
+function clearRoutineList(message='Open Routines to load routines.',forget=true){
+ routineListRequest++;routineList.replaceChildren();routineCount.textContent=message;refreshRoutines.disabled=false;if(forget)expandedRoutineIds.clear();
+}
+async function loadRoutines(){
+ if(!authorized||auth?.currentUser?.uid!==ownerUID)return;
+ clearRoutineList(navigator.onLine?'Loading routines…':'Internet connection required to view saved routines.',!navigator.onLine);
+ if(!navigator.onLine)return;
+ const request=routineListRequest;refreshRoutines.disabled=true;
+ const valid=()=>request===routineListRequest&&authorized&&auth?.currentUser?.uid===ownerUID&&navigator.onLine;
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;
+  const db=sdk.getFirestore(auth.app);
+  const [rs,es,ss]=await Promise.all(['routines','exercises','schemes'].map(c=>sdk.getDocsFromServer(sdk.collection(db,'users',ownerUID,c))));if(!valid())return;
+  const exercises=new Map(es.docs.map(d=>[d.id,d.data()])),schemes=new Map(ss.docs.map(d=>[d.id,d.data()]));
+  const records=rs.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>String(a.name).localeCompare(String(b.name),undefined,{sensitivity:'base'})||a.id.localeCompare(b.id));
+  const fragment=document.createDocumentFragment();
+  for(const record of records){
+   const card=document.createElement('details'),summary=document.createElement('summary'),name=document.createElement('strong'),count=document.createElement('span');card.className='saved-routine';
+   const items=Array.isArray(record.items)?record.items:[];
+   name.textContent=typeof record.name==='string'?record.name:'Invalid routine name';count.textContent=items.length+' exercise'+(items.length===1?'':'s');summary.append(name,count);card.append(summary);card.open=expandedRoutineIds.has(record.id);
+   card.addEventListener('toggle',()=>{if(!card.isConnected)return;if(card.open)expandedRoutineIds.add(record.id);else expandedRoutineIds.delete(record.id);});
+   const list=document.createElement('ol');list.className='saved-routine-items';
+   for(const item of items){
+    const ex=exercises.get(item?.exerciseId),scheme=schemes.get(item?.schemeId),li=document.createElement('li'),heading=document.createElement('strong'),weight=document.createElement('span'),schemeName=document.createElement('span'),reps=document.createElement('strong');
+    heading.textContent=ex?.name||'Missing exercise';weight.textContent=typeof ex?.currentWeight==='number'&&Number.isFinite(ex.currentWeight)&&ex.currentWeight>=0?weightFormat.format(ex.currentWeight)+' lbs.':'Weight unavailable';schemeName.textContent=scheme?.name||'Missing scheme';reps.textContent=scheme?.setsReps||'Sets and reps unavailable';reps.className='saved-routine-reps';li.append(heading,weight,schemeName,reps);list.append(li);
+   }
+   if(!items.length){const warning=document.createElement('p');warning.textContent='No valid exercise assignments found.';card.append(warning);}else card.append(list);
+   fragment.append(card);
+  }
+  for(const id of expandedRoutineIds)if(!records.some(r=>r.id===id))expandedRoutineIds.delete(id);
+  routineList.replaceChildren(fragment);routineCount.textContent=records.length?records.length+' saved routine'+(records.length===1?'':'s'):'No routines yet. Select Add Routine to create your first routine.';
+ }catch(error){if(valid())routineCount.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load routines. Reconnect and select Refresh.';}
+ finally{if(request===routineListRequest)refreshRoutines.disabled=false;}
+}
+refreshRoutines.addEventListener('click',loadRoutines);
+window.addEventListener('offline',()=>clearRoutineList('Internet connection required to view saved routines.'));
+window.addEventListener('online',()=>{if(authorized&&!document.getElementById('routines').hidden)loadRoutines();});
 startAuthentication();
