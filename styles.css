@@ -30,3 +30,6 @@
 #routine-list{display:grid;gap:12px;margin-top:12px}.saved-routine{border:1px solid #cbd5e1;border-radius:10px;padding:12px;min-width:0;overflow-wrap:anywhere}.saved-routine summary{cursor:pointer;min-height:44px;padding:8px 0}.saved-routine summary strong{font-size:18px}.saved-routine summary span{display:block;color:#475569;font-size:14px;margin:4px 0 0 18px}.saved-routine summary:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}.saved-routine-items{padding-left:24px;margin:8px 0 0}.saved-routine-items li{padding:10px 0;border-top:1px solid #e2e8f0}.saved-routine-items li span,.saved-routine-items li strong{display:block}.saved-routine-items li span{color:#475569;margin-top:3px}.saved-routine-reps{color:#2563eb;margin-top:3px}
 
 .edit-routine{margin-top:10px;background:white;color:#2563eb;border:1px solid #aeb8c8;border-radius:9px;padding:8px 16px;min-height:44px;font-weight:600}
+
+.routine-card-actions{display:flex;flex-wrap:wrap;gap:8px}
+.routine-card-wrapper{border:1px solid #cbd5e1;border-radius:10px;padding:12px;min-width:0}.routine-card-wrapper>.saved-routine{border:0;padding:0}

@@ -401,7 +401,7 @@ function renderRoutineItems(){
  addRoutineItem.disabled=routineDraft.length>=routineExercises.length;
 }
 addRoutine.addEventListener('click',()=>openRoutineForm());
-async function openRoutineForm(record=null){
+async function openRoutineForm(record=null,duplicate=false){
  if(!authorized||routineBusy||schemeBusy||exerciseBusy)return;
  if(!navigator.onLine){routineStatus.textContent='Internet connection required to manage routines.';return;}
  resetRoutineForm();const epoch=routineEpoch;addRoutine.disabled=true;routineStatus.textContent='Loading exercise and scheme libraries…';
@@ -409,8 +409,11 @@ async function openRoutineForm(record=null){
  try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;const db=sdk.getFirestore(auth.app);const snapshots=await Promise.all(['exercises','schemes'].map(c=>sdk.getDocsFromServer(sdk.collection(db,'users',ownerUID,c))));if(!valid())return;
   [routineExercises,routineSchemes]=snapshots.map(s=>s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.id.localeCompare(b.id)));
   if(!routineExercises.length||!routineSchemes.length){routineStatus.textContent='Create at least one exercise and one scheme in Setup first.';return;}
-  editingRoutine=record;routineDraft=record?record.items.map(x=>({exerciseId:x.exerciseId,schemeId:x.schemeId})):[{exerciseId:'',schemeId:''}];
-  if(record){routineName.value=record.name;routineFormTitle.textContent='Edit Routine';saveRoutine.textContent='Save Changes';}
+  editingRoutine=duplicate?null:record;routineDraft=record?record.items.map(x=>({exerciseId:x.exerciseId,schemeId:x.schemeId})):[{exerciseId:'',schemeId:''}];
+  if(record){
+   if(duplicate){const suffix=' - Copy';let base=record.name.slice(0,50-suffix.length);if(/[\uD800-\uDBFF]$/.test(base))base=base.slice(0,-1);routineName.value=base.trimEnd()+suffix;routineFormTitle.textContent='Duplicate Routine';saveRoutine.textContent='Save Routine';}
+   else{routineName.value=record.name;routineFormTitle.textContent='Edit Routine';saveRoutine.textContent='Save Changes';}
+  }
   renderRoutineItems();routineForm.hidden=false;routineStatus.textContent='';routineForm.scrollIntoView({block:'nearest'});routineName.focus();
  }catch(e){if(valid())routineStatus.textContent='Unable to load libraries. Reconnect and try again.';}finally{if(epoch===routineEpoch)addRoutine.disabled=false;}
 }
@@ -487,8 +490,10 @@ async function loadRoutines(){
     heading.textContent=ex?.name||'Missing exercise';weight.textContent=typeof ex?.currentWeight==='number'&&Number.isFinite(ex.currentWeight)&&ex.currentWeight>=0?weightFormat.format(ex.currentWeight)+' lbs.':'Weight unavailable';schemeName.textContent=scheme?.name||'Missing scheme';reps.textContent=scheme?.setsReps||'Sets and reps unavailable';reps.className='saved-routine-reps';li.append(heading,weight,schemeName,reps);list.append(li);
    }
    if(!items.length){const warning=document.createElement('p');warning.textContent='No valid exercise assignments found.';card.append(warning);}else card.append(list);
-   const edit=routineButton('Edit',()=>openRoutineForm(record),!Array.isArray(record.items)||!record.items.length);edit.className='edit-routine';edit.setAttribute('aria-label','Edit '+record.name);card.append(edit);
-   fragment.append(card);
+   const invalid=typeof record.name!=='string'||!Array.isArray(record.items)||!record.items.length||record.items.some(x=>!x?.exerciseId||!x?.schemeId);
+   const actions=document.createElement('div');actions.className='routine-card-actions';
+   const edit=routineButton('Edit',()=>openRoutineForm(record),invalid);edit.className='edit-routine';edit.setAttribute('aria-label','Edit '+record.name);
+   const duplicate=routineButton('Duplicate',()=>openRoutineForm(record,true),invalid);duplicate.className='edit-routine';duplicate.setAttribute('aria-label','Duplicate '+record.name);actions.append(edit,duplicate);const wrapper=document.createElement('div');wrapper.className='routine-card-wrapper';wrapper.append(card,actions);fragment.append(wrapper);
   }
   for(const id of expandedRoutineIds)if(!records.some(r=>r.id===id))expandedRoutineIds.delete(id);
   routineList.replaceChildren(fragment);routineCount.textContent=records.length?records.length+' saved routine'+(records.length===1?'':'s'):'No routines yet. Select Add Routine to create your first routine.';
