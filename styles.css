@@ -33,3 +33,5 @@
 
 .routine-card-actions{display:flex;flex-wrap:wrap;gap:8px}
 .routine-card-wrapper{border:1px solid #cbd5e1;border-radius:10px;padding:12px;min-width:0}.routine-card-wrapper>.saved-routine{border:0;padding:0}
+
+.delete-routine{background:transparent;color:#b91c1c;border:1px solid #b91c1c;border-radius:9px;padding:8px 14px;min-height:44px;font:inherit;cursor:pointer}

@@ -493,12 +493,38 @@ async function loadRoutines(){
    const invalid=typeof record.name!=='string'||!Array.isArray(record.items)||!record.items.length||record.items.some(x=>!x?.exerciseId||!x?.schemeId);
    const actions=document.createElement('div');actions.className='routine-card-actions';
    const edit=routineButton('Edit',()=>openRoutineForm(record),invalid);edit.className='edit-routine';edit.setAttribute('aria-label','Edit '+record.name);
-   const duplicate=routineButton('Duplicate',()=>openRoutineForm(record,true),invalid);duplicate.className='edit-routine';duplicate.setAttribute('aria-label','Duplicate '+record.name);actions.append(edit,duplicate);const wrapper=document.createElement('div');wrapper.className='routine-card-wrapper';wrapper.append(card,actions);fragment.append(wrapper);
+   const duplicate=routineButton('Duplicate',()=>openRoutineForm(record,true),invalid);duplicate.className='edit-routine';duplicate.setAttribute('aria-label','Duplicate '+record.name);const remove=routineButton('Delete',()=>deleteRoutine(record),invalid);remove.className='delete-routine';remove.setAttribute('aria-label','Delete '+record.name);actions.append(edit,duplicate,remove);const wrapper=document.createElement('div');wrapper.className='routine-card-wrapper';wrapper.append(card,actions);fragment.append(wrapper);
   }
   for(const id of expandedRoutineIds)if(!records.some(r=>r.id===id))expandedRoutineIds.delete(id);
   routineList.replaceChildren(fragment);routineCount.textContent=records.length?records.length+' saved routine'+(records.length===1?'':'s'):'No routines yet. Select Add Routine to create your first routine.';
  }catch(error){if(valid())routineCount.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load routines. Reconnect and select Refresh.';}
  finally{if(request===routineListRequest)refreshRoutines.disabled=false;}
+}
+async function deleteRoutine(record){
+ if(!authorized||auth?.currentUser?.uid!==ownerUID||routineBusy||schemeBusy||exerciseBusy)return;
+ if(!navigator.onLine){routineStatus.textContent='Internet connection required to delete routines.';return;}
+ if(!window.confirm('Delete '+record.name+'? This action cannot be undone.'))return;
+ resetRoutineForm();const epoch=routineEpoch,valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===routineEpoch;
+ routineBusy=true;const controls=[addRoutine,signOutButton,addScheme,addExercise,...routineForm.querySelectorAll('button,input,select')];const states=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);routineStatus.textContent='Deleting routine…';
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;
+  const db=sdk.getFirestore(auth.app),base=['users',ownerUID],ref=sdk.doc(db,...base,'routines',record.id);
+  await sdk.runTransaction(db,async tx=>{
+   if(!valid())throw new Error('session-changed');
+   const current=await tx.get(ref);if(!current.exists())throw new Error('routine-changed');
+   const old=current.data();
+   if(old.name!==record.name||old.nameNormalized!==record.nameNormalized||!old.updatedAt?.isEqual(record.updatedAt)||!Array.isArray(old.items)||old.items.length!==record.items.length||old.items.some((x,i)=>x?.exerciseId!==record.items[i].exerciseId||x?.schemeId!==record.items[i].schemeId))throw new Error('routine-changed');
+   const reservation=sdk.doc(db,...base,'routineNames','n_'+encodeURIComponent(old.nameNormalized));
+   const index=await tx.get(reservation);if(!index.exists()||index.data().routineId!==ref.id)throw new Error('index-invalid');
+   const keys=[...new Set(old.items.flatMap(x=>['exercises/'+x.exerciseId,'schemes/'+x.schemeId]))];
+   const refs=keys.map(k=>sdk.doc(db,...base,...k.split('/'))),snapshots=await Promise.all(refs.map(r=>tx.get(r)));
+   for(const snap of snapshots){if(!snap.exists())throw new Error('missing-library');const ids=snap.data().routineIds;if(!Array.isArray(ids)||!ids.includes(ref.id))throw new Error('invalid-dependency');}
+   if(!valid())throw new Error('session-changed');
+   refs.forEach(r=>tx.update(r,{routineIds:sdk.arrayRemove(ref.id)}));tx.delete(reservation);tx.delete(ref);
+  });
+  if(valid()){routineStatus.textContent='Routine deleted successfully: '+record.name;await loadRoutines();}
+ }catch(error){if(valid())routineStatus.textContent=error.message==='routine-changed'?'This routine changed or was deleted on another device. Refresh and try again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':['missing-library','invalid-dependency'].includes(error.message)?'Library dependency information is inconsistent. No routine deleted.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}
+ finally{routineBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);}
 }
 refreshRoutines.addEventListener('click',loadRoutines);
 window.addEventListener('offline',()=>clearRoutineList('Internet connection required to view saved routines.'));
