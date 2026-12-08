@@ -333,12 +333,45 @@ async function loadExercises(){
     exerciseName.value=record.name;exerciseWeight.value=String(record.currentWeight);exerciseIncrement.value=String(record.weeklyIncrement);
     exerciseForm.hidden=false;exerciseForm.scrollIntoView({block:'nearest'});exerciseName.focus();
    });
-   item.append(name,metrics,edit);fragment.append(item);
+   const remove=document.createElement('button');remove.type='button';remove.className='delete-exercise';remove.textContent='Delete';remove.setAttribute('aria-label','Delete '+record.name);
+   remove.addEventListener('click',()=>deleteExercise(record));
+   const actions=document.createElement('div');actions.className='exercise-actions';actions.append(edit,remove);
+   item.append(name,metrics,actions);fragment.append(item);
   }
   exerciseList.replaceChildren(fragment);
   exerciseCount.textContent=records.length?`${records.length} saved exercise${records.length===1?'':'s'}`:'No exercises yet. Select Add Exercise to create your first exercise.';
  }catch(error){if(valid())exerciseCount.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load exercises. Reconnect and select Refresh.';}
  finally{if(request===exerciseListRequest)refreshExercises.disabled=false;}
+}
+async function deleteExercise(record){
+ if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy)return;
+ if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to delete exercises.';return;}
+ if(!window.confirm('Delete '+record.name+'? This action cannot be undone.'))return;
+ resetExerciseForm();const epoch=exerciseEpoch;
+ exerciseBusy=true;const controls=[addExercise,saveExercise,cancelExercise,signOutButton,addScheme,saveScheme,cancelScheme];controls.forEach(c=>c.disabled=true);
+ exerciseStatus.textContent='Deleting exercise…';
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  const valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===exerciseEpoch;
+  if(!valid())return;
+  const db=sdk.getFirestore(auth.app), base=['users',ownerUID];
+  const ref=sdk.doc(db,...base,'exercises',record.id);
+  await sdk.runTransaction(db,async tx=>{
+   if(!valid())throw new Error('session-changed');
+   const current=await tx.get(ref);
+   if(!current.exists())throw new Error('exercise-missing');
+   const old=current.data();
+   if(old.name!==record.name||old.nameNormalized!==record.nameNormalized||old.currentWeight!==record.currentWeight||old.weeklyIncrement!==record.weeklyIncrement||!old.updatedAt?.isEqual(record.updatedAt))throw new Error('exercise-changed');
+   const reservation=sdk.doc(db,...base,'exerciseNames','n_'+encodeURIComponent(old.nameNormalized));
+   const index=await tx.get(reservation);
+   if(!index.exists()||index.data().exerciseId!==ref.id)throw new Error('index-invalid');
+   if(!valid())throw new Error('session-changed');
+   // Routine dependency enforcement will be added in Phase 7.
+   tx.delete(ref);tx.delete(reservation);
+  });
+  if(valid()){exerciseStatus.textContent='Exercise deleted successfully: '+record.name;await loadExercises();}
+ }catch(error){if(epoch===exerciseEpoch){exerciseStatus.textContent=['exercise-changed','exercise-missing'].includes(error.message)?'This exercise changed or was deleted on another device. Refresh and try again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
+ finally{exerciseBusy=false;controls.forEach(c=>c.disabled=false);}
 }
 refreshExercises.addEventListener('click',loadExercises);
 window.addEventListener('offline',()=>clearExerciseList('Internet connection required to view saved exercises.'));

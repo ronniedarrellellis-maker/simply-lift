@@ -22,3 +22,5 @@
 #exercise-list{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:10px}#exercise-list li{border:1px solid #cbd5e1;border-radius:10px;padding:12px;overflow-wrap:anywhere}.exercise-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}.exercise-metrics span,.exercise-metrics strong{display:block}.exercise-metrics span{font-size:13px;color:#475569}.exercise-metrics strong{margin-top:4px;font-size:18px}.exercise-metrics div:last-child strong{color:#2563eb}
 
 .edit-exercise{margin-top:10px;background:white;color:#2563eb;border:1px solid #aeb8c8;border-radius:9px;padding:8px 16px;font-weight:600}
+
+.exercise-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.exercise-actions .edit-exercise{margin-top:0}.delete-exercise{background:transparent;color:#b91c1c;border:1px solid #b91c1c;border-radius:9px;padding:8px 14px;min-height:44px;font:inherit;cursor:pointer}
