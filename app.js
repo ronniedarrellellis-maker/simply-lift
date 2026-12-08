@@ -26,7 +26,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;clearWorkout();resetSchedule();clearScheduleView();resetRoutineForm();clearRoutineList();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;progressionSession++;document.getElementById("progression-status").textContent="";clearWorkout();resetSchedule();clearScheduleView();resetRoutineForm();clearRoutineList();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;followToday=true;syncLocalDay();document.querySelector('[data-page="workout"]').click();}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -331,6 +331,7 @@ async function loadExercises(){
  try{
   const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
   if(!valid())return;
+  await ensureProgression(sdk,sdk.getFirestore(auth.app));if(!valid())return;
   const snapshot=await sdk.getDocsFromServer(sdk.collection(sdk.getFirestore(auth.app),'users',ownerUID,'exercises'));
   const routineNames=await routineNameMap(sdk,sdk.getFirestore(auth.app));
   if(!valid())return;
@@ -495,6 +496,7 @@ async function loadRoutines(){
  try{
   const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;
   const db=sdk.getFirestore(auth.app);
+  await ensureProgression(sdk,db);if(!valid())return;
   const [rs,es,ss,weekly]=await Promise.all([...['routines','exercises','schemes'].map(c=>sdk.getDocsFromServer(sdk.collection(db,'users',ownerUID,c))),sdk.getDocFromServer(sdk.doc(db,'users',ownerUID,'schedules','weekly')).catch(()=>null)]);if(!valid())return;
   const scheduleData=weekly===null?null:weekly.exists()?weekly.data():Object.fromEntries(weekdays.map(day=>[day,null]));
   const exercises=new Map(es.docs.map(d=>[d.id,d.data()])),schemes=new Map(ss.docs.map(d=>[d.id,d.data()]));
@@ -647,6 +649,46 @@ function calculateProgression(ex,asOf){
  if(!Number.isSafeInteger(sum)||progressionCents(sum/100)!==sum)return invalid('Result exceeds supported precision');
  return {status:'due',currentWeight:sum/100,metReps:false,progressionDueDate:null};
 }
+// Phase 10C: authoritative, per-exercise atomic progression.
+let progressionSession=0,progressionFlight=null;
+function progressionToday(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+async function processExercise(sdk,db,ref,asOf,active){
+ return sdk.runTransaction(db,async tx=>{
+  if(!active())throw new Error('inactive');
+  const snap=await tx.get(ref);if(!active())throw new Error('inactive');
+  if(!snap.exists())return {status:'missing'};
+  const old=snap.data(),result=calculateProgression(old,asOf);
+  if(result.status==='due')tx.update(ref,{currentWeight:result.currentWeight,metReps:false,progressionDueDate:null,updatedAt:sdk.serverTimestamp()});
+  return result;
+ });
+}
+async function ensureProgression(sdk,db){
+ const session=progressionSession,asOf=progressionToday();
+ const active=()=>session===progressionSession&&authorized&&auth?.currentUser?.uid===ownerUID&&navigator.onLine;
+ if(!active())throw new Error('inactive');
+ if(progressionFlight){await progressionFlight.promise;if(!active())throw new Error('inactive');return ensureProgression(sdk,db);}
+ const notice=document.getElementById('progression-status');
+ const job={promise:null};
+ job.promise=(async()=>{
+  let applied=0,zero=0,issues=0;
+  try{
+   const snap=await sdk.getDocsFromServer(sdk.collection(db,'users',ownerUID,'exercises'));
+   for(const doc of snap.docs){
+    if(!active())throw new Error('inactive');
+    const initial=calculateProgression(doc.data(),asOf);
+    if(initial.status==='invalid'){issues++;continue;}
+    if(initial.status!=='due')continue;
+    try{const result=await processExercise(sdk,db,doc.ref,asOf,active);if(result.status==='due'){if(result.currentWeight===doc.data().currentWeight)zero++;else applied++;}else if(result.status==='invalid')issues++;}
+    catch(error){if(!active())throw error;issues++;try{await sdk.getDocFromServer(doc.ref);}catch{ /* retry on next refresh */ }}
+   }
+   if(active()&&(applied||zero||issues))notice.textContent=`Weekly progression: ${applied} weight increase(s), ${zero} unchanged weight(s) processed.${issues?' '+issues+' record(s) need review or retry. Refresh to verify.':''}`;
+   return {applied,zero,issues};
+  }catch(error){if(active())notice.textContent='Progression check unavailable. Refresh when connected.';throw error;}
+ })();
+ progressionFlight=job;
+ try{return await job.promise;}finally{if(progressionFlight===job)progressionFlight=null;}
+}
+
 // Temporary, synthetic-only diagnostic; removed before production.
 const diagnostic=document.getElementById('progression-test-form');
 diagnostic.addEventListener('submit',event=>{
@@ -668,7 +710,7 @@ async function saveMet(sdk,db,day,routineId,routine,item,ex,sc,checked,request){
  const [e,c,r,w]=await Promise.all([tx.get(ref('exercises',key)),tx.get(ref('schemes',item.schemeId)),tx.get(ref('routines',routineId)),tx.get(ref('schedules','weekly'))]);
  if(!e.exists()||!c.exists()||!r.exists()||!w.exists())throw new Error('stale');
  const old=e.data(),scheme=c.data(),rr=r.data();
- if(!eligibilityValid(old)||!old.updatedAt?.isEqual(ex.updatedAt)||old.currentWeight!==ex.currentWeight||old.weeklyIncrement!==ex.weeklyIncrement||old.metReps!==ex.metReps||old.progressionDueDate!==ex.progressionDueDate||!scheme.updatedAt?.isEqual(sc.updatedAt)||scheme.setsReps!==sc.setsReps||!rr.updatedAt?.isEqual(routine.updatedAt)||!rr.items?.some(x=>x.exerciseId===key&&x.schemeId===item.schemeId)||w.data()[weekdays[day]]!==routineId||!active())throw new Error('stale');
+ if(!['waiting','unchecked'].includes(calculateProgression(old,progressionToday()).status)||!old.updatedAt?.isEqual(ex.updatedAt)||old.currentWeight!==ex.currentWeight||old.weeklyIncrement!==ex.weeklyIncrement||old.metReps!==ex.metReps||old.progressionDueDate!==ex.progressionDueDate||!scheme.updatedAt?.isEqual(sc.updatedAt)||scheme.setsReps!==sc.setsReps||!rr.updatedAt?.isEqual(routine.updatedAt)||!rr.items?.some(x=>x.exerciseId===key&&x.schemeId===item.schemeId)||w.data()[weekdays[day]]!==routineId||!active())throw new Error('stale');
  if(Boolean(old.metReps)!==checked)tx.update(ref('exercises',key),{metReps:checked,progressionDueDate:checked?due:null,updatedAt:sdk.serverTimestamp()});
  });message=checked?'Met Reps saved.':'Met Reps cleared.';
  }catch(error){message=error.message==='stale'?'Workout changed. Review refreshed information before trying again.':'Save could not be confirmed. Review refreshed status before retrying.';}
@@ -689,6 +731,7 @@ async function loadWorkout(){
  try{
   const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;
   const db=sdk.getFirestore(auth.app),base=['users',ownerUID];
+  await ensureProgression(sdk,db);if(!valid())return;
   const read=(collection,id)=>sdk.getDocFromServer(sdk.doc(db,...base,collection,id));
   const weekly=await read('schedules','weekly');if(!valid())return;
   if(!weekly.exists()){workoutTitle.textContent='Weekly schedule not set up';workoutTitle.hidden=false;workoutStatus.textContent='Create your weekly schedule in Routines to see your workouts.';const link=workoutText('button','Open Routines','workout-setup-link');link.type='button';link.addEventListener('click',()=>document.querySelector('[data-page="routines"]').click());workoutItems.append(link);return;}
@@ -703,9 +746,9 @@ async function loadWorkout(){
   const [exDocs,scDocs]=await Promise.all([Promise.all(exIds.map(id=>read('exercises',id))),Promise.all(scIds.map(id=>read('schemes',id)))]);if(!valid())return;
   const exercises=new Map(exDocs.filter(x=>x.exists()).map(x=>[x.id,x.data()])),schemes=new Map(scDocs.filter(x=>x.exists()).map(x=>[x.id,x.data()]));
   const fragment=document.createDocumentFragment();let invalid=0;
-  for(const item of data.items){const ex=exercises.get(item.exerciseId),sc=schemes.get(item.schemeId);const name=typeof ex?.name==='string'&&ex.name.trim()?ex.name:null;const weight=typeof ex?.currentWeight==='number'&&Number.isFinite(ex.currentWeight)&&ex.currentWeight>=0?weightFormat.format(ex.currentWeight)+' lbs.':null;const reps=typeof sc?.setsReps==='string'&&sc.setsReps.trim()?sc.setsReps:null;
+  for(const item of data.items){const ex=exercises.get(item.exerciseId),sc=schemes.get(item.schemeId);const name=typeof ex?.name==='string'&&ex.name.trim()?ex.name:null;const unresolved=ex&&!['waiting','unchecked'].includes(calculateProgression(ex,progressionToday()).status);const weight=!unresolved&&typeof ex?.currentWeight==='number'&&Number.isFinite(ex.currentWeight)&&ex.currentWeight>=0?weightFormat.format(ex.currentWeight)+' lbs.':null;const reps=typeof sc?.setsReps==='string'&&sc.setsReps.trim()?sc.setsReps:null;
    const card=document.createElement('article');card.className='panel workout-card';card.append(workoutText('h3',name||'Missing or invalid exercise'));
-   const values=document.createElement('div');values.className='workout-values';for(const [label,value] of [['Current weight',weight||'Weight unavailable'],['Sets & reps',reps||'Sets and reps unavailable']]){const cell=document.createElement('div');cell.append(workoutText('p',label,'workout-label'),workoutText('strong',value,'workout-value'));values.append(cell);}card.append(values);if(!name||!weight||!reps){invalid++;card.append(workoutText('p','Library reference missing or invalid.','workout-warning'));}else if(eligibilityValid(ex)&&typeof ex.weeklyIncrement==='number'&&Number.isFinite(ex.weeklyIncrement)&&ex.weeklyIncrement>=0){const label=document.createElement('label');label.className='met-reps';const check=document.createElement('input');check.type='checkbox';check.checked=ex.metReps===true;check.disabled=pendingMet.has(item.exerciseId);label.append(check,document.createTextNode('Met Reps'));card.append(label);const note=workoutText('p',check.checked?'Eligible · due '+ex.progressionDueDate:'','met-note');card.append(note);check.addEventListener('change',()=>{const desired=check.checked;check.checked=ex.metReps===true;check.disabled=true;note.textContent='Saving…';saveMet(sdk,db,day,id,data,item,ex,sc,desired,request);});}else{card.append(workoutText('p','Eligibility data unavailable.','workout-warning'));}fragment.append(card);
+   const values=document.createElement('div');values.className='workout-values';for(const [label,value] of [['Current weight',weight||'Weight unavailable'],['Sets & reps',reps||'Sets and reps unavailable']]){const cell=document.createElement('div');cell.append(workoutText('p',label,'workout-label'),workoutText('strong',value,'workout-value'));values.append(cell);}card.append(values);if(!name||!weight||!reps){invalid++;card.append(workoutText('p',unresolved?'Progression unresolved. Refresh before lifting.':'Library reference missing or invalid.','workout-warning'));}else if(eligibilityValid(ex)&&typeof ex.weeklyIncrement==='number'&&Number.isFinite(ex.weeklyIncrement)&&ex.weeklyIncrement>=0){const label=document.createElement('label');label.className='met-reps';const check=document.createElement('input');check.type='checkbox';check.checked=ex.metReps===true;check.disabled=pendingMet.has(item.exerciseId);label.append(check,document.createTextNode('Met Reps'));card.append(label);const note=workoutText('p',check.checked?'Eligible · due '+ex.progressionDueDate:'','met-note');card.append(note);check.addEventListener('change',()=>{const desired=check.checked;check.checked=ex.metReps===true;check.disabled=true;note.textContent='Saving…';saveMet(sdk,db,day,id,data,item,ex,sc,desired,request);});}else{card.append(workoutText('p','Eligibility data unavailable.','workout-warning'));}fragment.append(card);
   }
   workoutTitle.textContent=data.name;workoutTitle.hidden=false;workoutCount.textContent=data.items.length+(data.items.length===1?' exercise':' exercises');workoutItems.replaceChildren(fragment);workoutStatus.textContent=invalid?'Warning: '+invalid+' exercise card(s) have missing or invalid library data.':'Workout loaded.';
  }catch(error){if(valid())workoutStatus.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load workout. Reconnect and select Refresh.';}
@@ -713,10 +756,11 @@ async function loadWorkout(){
 }
 refreshWorkout.addEventListener('click',loadWorkout);
 document.getElementById('workout-today').addEventListener('click',()=>{if(!authorized)return;followToday=true;syncLocalDay();loadWorkout();});
-function checkWorkoutDate(){if(!authorized)return;const changed=syncLocalDay();if(changed&&!document.getElementById('workout').hidden)loadWorkout();}
-window.addEventListener('focus',checkWorkoutDate);
-window.addEventListener('pageshow',checkWorkoutDate);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkWorkoutDate();});
+function refreshVisibleProgression(){if(!authorized||!navigator.onLine)return;if(!document.getElementById('workout').hidden)loadWorkout();else if(!document.getElementById('setup').hidden)loadExercises();else if(!document.getElementById('routines').hidden)loadRoutines();}
+function checkWorkoutDate(){if(!authorized)return;if(syncLocalDay())refreshVisibleProgression();}
+window.addEventListener('focus',()=>{syncLocalDay();refreshVisibleProgression();});
+window.addEventListener('pageshow',()=>{syncLocalDay();refreshVisibleProgression();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){syncLocalDay();refreshVisibleProgression();}});
 setInterval(()=>{if(!document.hidden)checkWorkoutDate();},30000);
 window.addEventListener('offline',()=>clearWorkout('Internet connection required to view workout.'));
 window.addEventListener('online',()=>{if(authorized&&!document.getElementById('workout').hidden)loadWorkout();});
