@@ -622,7 +622,42 @@ const workoutTitle=document.getElementById('workout-title'),workoutCount=documen
 let workoutRequest=0;
 const pendingMet=new Set();
 function nextMonday(d=new Date()){const n=new Date(d.getFullYear(),d.getMonth(),d.getDate());n.setDate(n.getDate()+7-(n.getDay()+6)%7);return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`;}
-function eligibilityValid(ex){return ex&&(ex.metReps===undefined||ex.metReps===false?ex.progressionDueDate==null:ex.metReps===true&&typeof ex.progressionDueDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(ex.progressionDueDate));}
+// Phase 10B: pure calculation only. No database access or automatic writes.
+function calendarDate(key){
+ if(typeof key!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(key))return null;
+ const d=new Date(key+'T00:00:00Z');
+ return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===key&&key.slice(0,4)!=='0000'?d:null;
+}
+function eligibilityValid(ex){return !!ex&&((ex.metReps===undefined||ex.metReps===false)?ex.progressionDueDate==null:ex.metReps===true&&calendarDate(ex.progressionDueDate)?.getUTCDay()===1);}
+function progressionCents(value){
+ if(typeof value!=='number'||!Number.isFinite(value)||value<0)return null;
+ const cents=Math.round(value*100);
+ return Number.isSafeInteger(cents)&&cents/100===value?cents:null;
+}
+function calculateProgression(ex,asOf){
+ const invalid=reason=>({status:'invalid',reason});
+ if(!calendarDate(asOf))return invalid('Invalid processing date');
+ if(!eligibilityValid(ex))return invalid('Invalid eligibility or Monday due date');
+ const weight=progressionCents(ex.currentWeight),increment=progressionCents(ex.weeklyIncrement);
+ if(weight===null||increment===null)return invalid('Invalid weight or increment');
+ const unchanged=status=>({status,currentWeight:ex.currentWeight,metReps:ex.metReps===true,progressionDueDate:ex.progressionDueDate??null});
+ if(ex.metReps!==true)return unchanged('unchecked');
+ if(asOf<ex.progressionDueDate)return unchanged('waiting');
+ const sum=weight+increment;
+ if(!Number.isSafeInteger(sum)||progressionCents(sum/100)!==sum)return invalid('Result exceeds supported precision');
+ return {status:'due',currentWeight:sum/100,metReps:false,progressionDueDate:null};
+}
+// Temporary, synthetic-only diagnostic; removed before production.
+const diagnostic=document.getElementById('progression-test-form');
+diagnostic.addEventListener('submit',event=>{
+ event.preventDefault();if(!authorized)return;
+ const read=id=>document.getElementById(id).value;
+ const checked=document.getElementById('progression-test-met').checked;
+ const ex={currentWeight:parseWeight(read('progression-test-weight')),weeklyIncrement:parseWeight(read('progression-test-increment')),metReps:checked,progressionDueDate:read('progression-test-due')||null};
+ const result=calculateProgression(ex,read('progression-test-date'));
+ document.getElementById('progression-test-result').textContent=JSON.stringify(result,null,2);
+});
+
 async function saveMet(sdk,db,day,routineId,routine,item,ex,sc,checked,request){
  const key=item.exerciseId;if(pendingMet.has(key))return;pendingMet.add(key);
  const active=()=>authorized&&auth?.currentUser?.uid===ownerUID&&navigator.onLine;
