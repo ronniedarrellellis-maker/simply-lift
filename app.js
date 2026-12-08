@@ -8,7 +8,7 @@ names.forEach((name,i)=>{const b=document.createElement('button');b.type='button
 selectDay(selected);
 let authorized=false;
 const tabs=document.querySelectorAll('nav button');
-tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='setup'){loadSchemes();loadExercises();}if(b.dataset.page==='routines')loadRoutines();}));
+tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='setup'){loadSchemes();loadExercises();}if(b.dataset.page==='routines'){loadRoutines();loadSchedule();}}));
 const status=document.getElementById('cache-status');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{status.textContent='Application cache ready';}).catch(()=>{status.textContent='Application cache unavailable';});}else{status.textContent='Application cache unsupported';}
 
@@ -24,7 +24,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;resetSchedule();resetRoutineForm();clearRoutineList();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;resetSchedule();clearScheduleView();resetRoutineForm();clearRoutineList();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -473,7 +473,7 @@ routineForm.addEventListener('submit',async e=>{
    else{tx.set(record,{name,nameNormalized,items,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});tx.set(reservation,{routineId:record.id});}
    all.forEach((key,i)=>{if(next.has(key)&&!previous.has(key))tx.update(refs[i],{routineIds:sdk.arrayUnion(record.id)});else if(previous.has(key)&&!next.has(key))tx.update(refs[i],{routineIds:sdk.arrayRemove(record.id)});});
   });
-  if(valid()){resetRoutineForm();routineStatus.textContent=(editing?'Routine updated successfully: ':'Routine saved successfully: ')+name;await loadRoutines();}
+  if(valid()){resetRoutineForm();routineStatus.textContent=(editing?'Routine updated successfully: ':'Routine saved successfully: ')+name;await loadRoutines();await loadSchedule();}
  }catch(error){if(valid())routineStatus.textContent=error.message==='duplicate-routine'?'A routine with this name already exists.':error.message==='routine-changed'?'This routine changed on another device. Cancel, refresh and edit again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.message==='missing-library'?'An exercise or scheme was deleted. Cancel and reopen the form.':error.message==='invalid-dependency'?'Library dependency information is inconsistent. No routine saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and refresh before retrying.';}
  finally{routineBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);}
 });
@@ -541,11 +541,11 @@ async function deleteRoutine(record){
    if(!valid())throw new Error('session-changed');
    refs.forEach(r=>tx.update(r,{routineIds:sdk.arrayRemove(ref.id)}));tx.delete(reservation);tx.delete(ref);
   });
-  if(valid()){routineStatus.textContent='Routine deleted successfully: '+record.name;await loadRoutines();}
+  if(valid()){routineStatus.textContent='Routine deleted successfully: '+record.name;await loadRoutines();await loadSchedule();}
  }catch(error){if(valid())routineStatus.textContent=error.message.startsWith('scheduled:')?'Cannot delete '+record.name+'. Scheduled on '+error.message.slice(10)+'. Remove its weekly schedule assignments first.':error.message==='schedule-invalid'?'Weekly schedule is inconsistent. No routine deleted.':error.message==='routine-changed'?'This routine changed or was deleted on another device. Refresh and try again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':['missing-library','invalid-dependency'].includes(error.message)?'Library dependency information is inconsistent. No routine deleted.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}
  finally{routineBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);}
 }
-refreshRoutines.addEventListener('click',loadRoutines);
+refreshRoutines.addEventListener('click',()=>{loadRoutines();loadSchedule();});
 window.addEventListener('offline',()=>clearRoutineList('Internet connection required to view saved routines.'));
 window.addEventListener('online',()=>{if(authorized&&!document.getElementById('routines').hidden)loadRoutines();});
 const weekdays=['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
@@ -560,7 +560,7 @@ openSchedule.addEventListener('click',async()=>{
  const epoch=scheduleEpoch,valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===scheduleEpoch&&navigator.onLine;
  openSchedule.disabled=true;scheduleStatus.textContent='Loading routines…';
  try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;const db=sdk.getFirestore(auth.app),base=['users',ownerUID];const [weekly,rs]=await Promise.all([sdk.getDocFromServer(sdk.doc(db,...base,'schedules','weekly')),sdk.getDocsFromServer(sdk.collection(db,...base,'routines'))]);if(!valid())return;
- if(weekly.exists()){scheduleStatus.textContent='A weekly schedule already exists. Saved schedule display will be available in Phase 8C.';return;}
+ if(weekly.exists()){scheduleStatus.textContent='A weekly schedule already exists. No changes saved.';await loadSchedule();return;}
  scheduleOptions=rs.docs.map(d=>({id:d.id,name:d.data().name})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.id.localeCompare(b.id));
  for(const day of weekdays){const label=document.createElement('label'),select=document.createElement('select'),row=document.createElement('div');row.className='schedule-row';select.id='schedule-'+day;label.htmlFor=select.id;label.textContent=day[0].toUpperCase()+day.slice(1);select.append(new Option('Rest Day',''));for(const r of scheduleOptions)select.append(new Option(r.name,r.id));select.addEventListener('change',countSchedule);row.append(label,select);scheduleDays.append(row);}
  countSchedule();scheduleForm.hidden=false;scheduleStatus.textContent='';scheduleDays.querySelector('select')?.focus();
@@ -573,9 +573,40 @@ scheduleForm.addEventListener('submit',async e=>{
  const data=Object.fromEntries(weekdays.map(day=>[day,document.getElementById('schedule-'+day).value||null]));if(!validSchedule(data)||weekdays.some(day=>data[day]!==null&&!scheduleOptions.some(r=>r.id===data[day])))return;
  const epoch=scheduleEpoch,valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===scheduleEpoch;
  scheduleBusy=true;const controls=[openSchedule,signOutButton,addRoutine,addScheme,addExercise,...scheduleForm.querySelectorAll('button,select')];const states=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);scheduleStatus.textContent='Saving weekly schedule…';
- try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;const db=sdk.getFirestore(auth.app),base=['users',ownerUID],ref=sdk.doc(db,...base,'schedules','weekly');await sdk.runTransaction(db,async tx=>{if(!valid())throw new Error('session-changed');if((await tx.get(ref)).exists())throw new Error('schedule-exists');const ids=[...new Set(Object.values(data).filter(Boolean))];const snapshots=await Promise.all(ids.map(id=>tx.get(sdk.doc(db,...base,'routines',id))));if(snapshots.some(s=>!s.exists()))throw new Error('missing-routine');if(!valid())throw new Error('session-changed');tx.set(ref,{...data,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});});if(valid()){resetSchedule();scheduleStatus.textContent='Weekly schedule saved successfully.';}}
+ try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;const db=sdk.getFirestore(auth.app),base=['users',ownerUID],ref=sdk.doc(db,...base,'schedules','weekly');await sdk.runTransaction(db,async tx=>{if(!valid())throw new Error('session-changed');if((await tx.get(ref)).exists())throw new Error('schedule-exists');const ids=[...new Set(Object.values(data).filter(Boolean))];const snapshots=await Promise.all(ids.map(id=>tx.get(sdk.doc(db,...base,'routines',id))));if(snapshots.some(s=>!s.exists()))throw new Error('missing-routine');if(!valid())throw new Error('session-changed');tx.set(ref,{...data,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});});if(valid()){resetSchedule();scheduleStatus.textContent='Weekly schedule saved successfully.';await loadSchedule();}}
  catch(error){if(valid())scheduleStatus.textContent=error.message==='schedule-exists'?'A weekly schedule already exists. No changes saved.':error.message==='missing-routine'?'An assigned routine was deleted. Cancel and reopen the form.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and check before retrying.';}
  finally{scheduleBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);if(!navigator.onLine){resetSchedule();scheduleStatus.textContent='Internet connection required to manage schedules.';}}
 });
 window.addEventListener('offline',()=>{if(!scheduleBusy){resetSchedule();scheduleStatus.textContent='Internet connection required to manage schedules.';}});
+const scheduleView=document.getElementById('schedule-view'),scheduleViewStatus=document.getElementById('schedule-view-status'),scheduleViewCount=document.getElementById('schedule-view-count'),refreshSchedule=document.getElementById('refresh-schedule');
+let scheduleViewRequest=0;
+function clearScheduleView(message='Open Routines to load schedule.'){
+ scheduleViewRequest++;scheduleView.replaceChildren();scheduleViewCount.textContent='';scheduleViewStatus.textContent=message;openSchedule.hidden=true;refreshSchedule.disabled=false;
+}
+async function loadSchedule(){
+ if(!authorized||auth?.currentUser?.uid!==ownerUID)return;
+ clearScheduleView(navigator.onLine?'Loading weekly schedule…':'Internet connection required to view saved schedule.');
+ if(!navigator.onLine)return;
+ const request=scheduleViewRequest;refreshSchedule.disabled=true;
+ const valid=()=>request===scheduleViewRequest&&authorized&&auth?.currentUser?.uid===ownerUID&&navigator.onLine;
+ try{
+ const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;
+ const db=sdk.getFirestore(auth.app),base=['users',ownerUID];
+ const weekly=await sdk.getDocFromServer(sdk.doc(db,...base,'schedules','weekly'));if(!valid())return;
+ const data=weekly.exists()?weekly.data():Object.fromEntries(weekdays.map(day=>[day,null]));
+ if(!validSchedule(data)){scheduleViewStatus.textContent='Weekly schedule is inconsistent. Refresh or check Firebase.';return;}
+ const ids=[...new Set(weekdays.map(day=>data[day]).filter(Boolean))];
+ const records=await Promise.all(ids.map(id=>sdk.getDocFromServer(sdk.doc(db,...base,'routines',id))));if(!valid())return;
+ const names=new Map(records.filter(r=>r.exists()&&typeof r.data().name==='string'&&r.data().name.trim()).map(r=>[r.id,r.data().name]));
+ const fragment=document.createDocumentFragment();let missing=0;
+ for(const day of weekdays){const row=document.createElement('div'),label=document.createElement('strong'),value=document.createElement('span');row.className='schedule-row saved-schedule-row';label.textContent=day[0].toUpperCase()+day.slice(1);const id=data[day];value.textContent=id===null?'Rest Day':names.get(id)||'Missing routine';if(id===null)value.className='schedule-rest';else if(!names.has(id)){value.className='schedule-missing';missing++;}row.append(label,value);fragment.append(row);}
+ scheduleView.replaceChildren(fragment);const n=weekdays.filter(day=>data[day]!==null).length;scheduleViewCount.textContent=n+' workout days · '+(7-n)+' rest days';
+ scheduleViewStatus.textContent=missing?'Warning: '+missing+' scheduled day(s) reference missing or invalid routines.':weekly.exists()?'Saved weekly schedule':'No saved schedule yet. All days default to Rest Day.';
+ openSchedule.hidden=weekly.exists();
+ }catch(error){if(valid())scheduleViewStatus.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load weekly schedule. Reconnect and select Refresh.';}
+ finally{if(request===scheduleViewRequest)refreshSchedule.disabled=false;}
+}
+refreshSchedule.addEventListener('click',loadSchedule);
+window.addEventListener('offline',()=>clearScheduleView('Internet connection required to view saved schedule.'));
+window.addEventListener('online',()=>{if(authorized&&!document.getElementById('routines').hidden)loadSchedule();});
 startAuthentication();
