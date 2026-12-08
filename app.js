@@ -178,12 +178,46 @@ async function loadSchemes(){
    name.textContent=record.name;reps.textContent=record.setsReps;
    const edit=document.createElement('button');edit.type='button';edit.className='edit-scheme';edit.textContent='Edit';edit.setAttribute('aria-label','Edit '+record.name);
    edit.addEventListener('click',()=>{if(!authorized||schemeBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();editingScheme=record;schemeFormTitle.textContent='Edit Scheme';saveScheme.textContent='Save Changes';schemeName.value=record.name;schemeReps.value=record.setsReps;schemeForm.hidden=false;schemeForm.scrollIntoView({block:'nearest'});schemeName.focus();});
-   item.append(name,reps,edit);fragment.append(item);
+   const remove=document.createElement('button');remove.type='button';remove.className='delete-scheme';remove.textContent='Delete';remove.setAttribute('aria-label','Delete '+record.name);
+   remove.addEventListener('click',()=>deleteScheme(record));
+   const actions=document.createElement('div');actions.className='scheme-actions';actions.append(edit,remove);
+   item.append(name,reps,actions);fragment.append(item);
   }
   schemeList.replaceChildren(fragment);
   schemeCount.textContent=records.length?`${records.length} saved scheme${records.length===1?'':'s'}`:'No schemes yet. Select Add Scheme to create your first scheme.';
  }catch(error){if(valid())schemeCount.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load schemes. Reconnect and select Refresh.';}
  finally{if(valid())refreshSchemes.disabled=false;}
+}
+// Phase 5E: delete the record and its reservation atomically.
+async function deleteScheme(record){
+ if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy)return;
+ if(!navigator.onLine){schemeStatus.textContent='Internet connection required to delete schemes.';return;}
+ if(!window.confirm('Delete '+record.name+'? This action cannot be undone.'))return;
+ resetSchemeForm();const epoch=schemeEpoch;
+ schemeBusy=true;addScheme.disabled=signOutButton.disabled=true;
+ schemeStatus.textContent='Deleting scheme…';
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  const valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===schemeEpoch;
+  if(!valid())return;
+  const db=sdk.getFirestore(auth.app), base=['users',ownerUID];
+  const ref=sdk.doc(db,...base,'schemes',record.id);
+  await sdk.runTransaction(db,async tx=>{
+   if(!valid())throw new Error('session-changed');
+   const current=await tx.get(ref);
+   if(!current.exists())throw new Error('scheme-missing');
+   const old=current.data();
+   if(old.name!==record.name||old.nameNormalized!==record.nameNormalized||old.setsReps!==record.setsReps||!old.updatedAt?.isEqual(record.updatedAt))throw new Error('scheme-changed');
+   const reservation=sdk.doc(db,...base,'schemeNames','n_'+encodeURIComponent(old.nameNormalized));
+   const index=await tx.get(reservation);
+   if(!index.exists()||index.data().schemeId!==ref.id)throw new Error('index-invalid');
+   if(!valid())throw new Error('session-changed');
+   // Routine dependency enforcement will be added in Phase 7.
+   tx.delete(ref);tx.delete(reservation);
+  });
+  if(valid()){schemeStatus.textContent='Scheme deleted successfully: '+record.name;await loadSchemes();}
+ }catch(error){if(epoch===schemeEpoch){schemeStatus.textContent=['scheme-changed','scheme-missing'].includes(error.message)?'This scheme changed or was deleted on another device. Refresh and try again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
+ finally{schemeBusy=false;addScheme.disabled=signOutButton.disabled=false;}
 }
 refreshSchemes.addEventListener('click',loadSchemes);
 window.addEventListener('offline',()=>clearSchemeList('Internet connection required to view saved schemes.'));

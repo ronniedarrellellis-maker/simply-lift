@@ -13,3 +13,6 @@
 .scheme-list-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}.scheme-list-heading p{margin:0}.scheme-list-heading button{flex-shrink:0}#scheme-list{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:10px}#scheme-list li{border:1px solid #cbd5e1;border-radius:10px;padding:12px;overflow-wrap:anywhere}#scheme-list li strong,#scheme-list li span{display:block}#scheme-list li span{margin-top:4px;white-space:pre-wrap}
 
 #scheme-form-title{margin:0;font-size:18px}.edit-scheme{margin-top:10px;background:white;color:#2563eb;border:1px solid #aeb8c8;border-radius:9px;padding:8px 16px;font-weight:600}
+
+.scheme-actions{display:flex;gap:8px;flex-wrap:wrap;}
+.delete-scheme{background:transparent;color:#b91c1c;border:1px solid #b91c1c;border-radius:8px;padding:8px 14px;min-height:44px;font:inherit;cursor:pointer;}
