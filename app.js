@@ -231,8 +231,9 @@ const exerciseStatus=document.getElementById('exercise-status');
 const addExercise=document.getElementById('add-exercise');
 const cancelExercise=document.getElementById('cancel-exercise');
 const saveExercise=document.getElementById('save-exercise');
-let exerciseBusy=false,exerciseEpoch=0;
-function resetExerciseForm(){exerciseEpoch++;exerciseForm.reset();exerciseForm.hidden=true;exerciseStatus.textContent='';}
+let exerciseBusy=false,exerciseEpoch=0,editingExercise=null;
+const exerciseFormTitle=document.getElementById("exercise-form-title");
+function resetExerciseForm(){exerciseEpoch++;editingExercise=null;exerciseFormTitle.textContent="Add Exercise";saveExercise.textContent="Save Exercise";exerciseForm.reset();exerciseForm.hidden=true;exerciseStatus.textContent='';}
 function parseWeight(raw){
  const value=raw.trim();
  if(!/^(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$/.test(value))return null;
@@ -248,33 +249,48 @@ addExercise.addEventListener('click',()=>{
  if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to manage exercises.';return;}
  resetExerciseForm();exerciseForm.hidden=false;exerciseName.focus();
 });
-cancelExercise.addEventListener('click',()=>{if(!exerciseBusy)resetExerciseForm();});
+cancelExercise.addEventListener('click',()=>{if(!exerciseBusy&&!schemeBusy)resetExerciseForm();});
 exerciseForm.addEventListener('submit',async e=>{
  e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy)return;
  const name=exerciseName.value.trim(),currentWeight=parseWeight(exerciseWeight.value),weeklyIncrement=parseWeight(exerciseIncrement.value);
  if(!name||name.length>50){exerciseStatus.textContent='Exercise name is required and must be at most 50 characters.';return;}
  if(currentWeight===null||weeklyIncrement===null){exerciseStatus.textContent='Enter both weights as nonnegative numbers with up to two decimal places.';return;}
  if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to save exercises.';return;}
- const nameNormalized=name.normalize('NFC').toLowerCase(),epoch=exerciseEpoch;
+ const nameNormalized=name.normalize('NFC').toLowerCase(),epoch=exerciseEpoch,editing=editingExercise;
  const valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===exerciseEpoch;
  exerciseBusy=true;
  const controls=[addExercise,cancelExercise,saveExercise,exerciseName,exerciseWeight,exerciseIncrement,signOutButton,addScheme,saveScheme,cancelScheme];
- controls.forEach(c=>c.disabled=true);exerciseStatus.textContent='Saving exercise…';
+ controls.forEach(c=>c.disabled=true);exerciseStatus.textContent=editing?'Saving changes…':'Saving exercise…';
  try{
   const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
   if(!valid())return;
   const db=sdk.getFirestore(auth.app),base=['users',ownerUID];
-  const record=sdk.doc(sdk.collection(db,...base,'exercises'));
+  const record=editing?sdk.doc(db,...base,'exercises',editing.id):sdk.doc(sdk.collection(db,...base,'exercises'));
   const reservation=sdk.doc(db,...base,'exerciseNames','n_'+encodeURIComponent(nameNormalized));
   await sdk.runTransaction(db,async tx=>{
    if(!valid())throw new Error('session-changed');
-   if((await tx.get(reservation)).exists())throw new Error('duplicate-exercise');
-   if(!valid())throw new Error('session-changed');
-   tx.set(record,{name,nameNormalized,currentWeight,weeklyIncrement,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
-   tx.set(reservation,{exerciseId:record.id});
+   if(editing){
+    const current=await tx.get(record);
+    if(!current.exists())throw new Error('exercise-changed');
+    const old=current.data();
+    if(old.name!==editing.name||old.nameNormalized!==editing.nameNormalized||old.currentWeight!==editing.currentWeight||old.weeklyIncrement!==editing.weeklyIncrement||!old.updatedAt?.isEqual(editing.updatedAt))throw new Error('exercise-changed');
+    const oldReservation=sdk.doc(db,...base,'exerciseNames','n_'+encodeURIComponent(old.nameNormalized));
+    const oldIndex=await tx.get(oldReservation);
+    if(!oldIndex.exists()||oldIndex.data().exerciseId!==record.id)throw new Error('index-invalid');
+    const renamed=old.nameNormalized!==nameNormalized;
+    if(renamed&&(await tx.get(reservation)).exists())throw new Error('duplicate-exercise');
+    if(!valid())throw new Error('session-changed');
+    if(renamed){tx.delete(oldReservation);tx.set(reservation,{exerciseId:record.id});}
+    tx.update(record,{name,nameNormalized,currentWeight,weeklyIncrement,updatedAt:sdk.serverTimestamp()});
+   }else{
+    if((await tx.get(reservation)).exists())throw new Error('duplicate-exercise');
+    if(!valid())throw new Error('session-changed');
+    tx.set(record,{name,nameNormalized,currentWeight,weeklyIncrement,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
+    tx.set(reservation,{exerciseId:record.id});
+   }
   });
-  if(valid()){resetExerciseForm();exerciseStatus.textContent='Exercise saved successfully: '+name;await loadExercises();}
- }catch(error){if(valid())exerciseStatus.textContent=error.message==='duplicate-exercise'?'An exercise with this name already exists.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
+  if(valid()){resetExerciseForm();exerciseStatus.textContent=(editing?'Exercise updated successfully: ':'Exercise saved successfully: ')+name;await loadExercises();}
+ }catch(error){if(valid())exerciseStatus.textContent=error.message==='duplicate-exercise'?'An exercise with this name already exists.':error.message==='exercise-changed'?'This exercise changed on another device. Cancel, refresh and edit again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
  finally{exerciseBusy=false;controls.forEach(c=>c.disabled=false);}
 });
 // Phase 6C: server-only exercise retrieval, guarded against stale responses.
@@ -309,7 +325,15 @@ async function loadExercises(){
     caption.textContent=label;amount.textContent=typeof value==='number'&&Number.isFinite(value)&&value>=0?prefix+weightFormat.format(value)+' lbs.':'Invalid weight';
     cell.append(caption,amount);metrics.append(cell);
    }
-   item.append(name,metrics);fragment.append(item);
+   const edit=document.createElement('button');edit.type='button';edit.className='edit-exercise';edit.textContent='Edit';edit.setAttribute('aria-label','Edit '+record.name);
+   edit.addEventListener('click',()=>{
+    if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy)return;
+    if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to manage exercises.';return;}
+    resetExerciseForm();editingExercise=record;exerciseFormTitle.textContent='Edit Exercise';saveExercise.textContent='Save Changes';
+    exerciseName.value=record.name;exerciseWeight.value=String(record.currentWeight);exerciseIncrement.value=String(record.weeklyIncrement);
+    exerciseForm.hidden=false;exerciseForm.scrollIntoView({block:'nearest'});exerciseName.focus();
+   });
+   item.append(name,metrics,edit);fragment.append(item);
   }
   exerciseList.replaceChildren(fragment);
   exerciseCount.textContent=records.length?`${records.length} saved exercise${records.length===1?'':'s'}`:'No exercises yet. Select Add Exercise to create your first exercise.';
