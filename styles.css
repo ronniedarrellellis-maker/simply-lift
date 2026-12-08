@@ -43,3 +43,5 @@
 #schedule-view{display:grid;gap:6px}.saved-schedule-row{margin:0;padding:10px 0;border-bottom:1px solid #e2e8f0}.saved-schedule-row span{overflow-wrap:anywhere;background:#eff6ff;padding:8px;border-radius:8px}.saved-schedule-row .schedule-rest{background:#f1f5f9;color:#475569}.saved-schedule-row .schedule-missing{color:#b91c1c}#schedule-view-count{font-weight:600}#schedule-view-status{overflow-wrap:anywhere}
 
 #schedule-form h4 { margin: .75rem 0; }
+
+.routine-schedule-notice{font-size:.85rem;line-height:1.4;overflow-wrap:anywhere;margin:.4rem 0;color:var(--muted,#64748b)}
