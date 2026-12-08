@@ -8,7 +8,7 @@ names.forEach((name,i)=>{const b=document.createElement('button');b.type='button
 selectDay(selected);
 let authorized=false;
 const tabs=document.querySelectorAll('nav button');
-tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='setup')loadSchemes();}));
+tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);if(b.dataset.page==='setup'){loadSchemes();loadExercises();}}));
 const status=document.getElementById('cache-status');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{status.textContent='Application cache ready';}).catch(()=>{status.textContent='Application cache unavailable';});}else{status.textContent='Application cache unsupported';}
 
@@ -24,7 +24,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;resetSchemeForm();resetExerciseForm();clearSchemeList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -273,8 +273,50 @@ exerciseForm.addEventListener('submit',async e=>{
    tx.set(record,{name,nameNormalized,currentWeight,weeklyIncrement,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
    tx.set(reservation,{exerciseId:record.id});
   });
-  if(valid()){resetExerciseForm();exerciseStatus.textContent='Exercise saved successfully: '+name;}
+  if(valid()){resetExerciseForm();exerciseStatus.textContent='Exercise saved successfully: '+name;await loadExercises();}
  }catch(error){if(valid())exerciseStatus.textContent=error.message==='duplicate-exercise'?'An exercise with this name already exists.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
  finally{exerciseBusy=false;controls.forEach(c=>c.disabled=false);}
 });
+// Phase 6C: server-only exercise retrieval, guarded against stale responses.
+const exerciseList=document.getElementById('exercise-list');
+const exerciseCount=document.getElementById('exercise-count');
+const refreshExercises=document.getElementById('refresh-exercises');
+let exerciseListRequest=0;
+function clearExerciseList(message='Open Setup to load exercises.'){
+ exerciseListRequest++;exerciseList.replaceChildren();exerciseCount.textContent=message;refreshExercises.disabled=false;
+}
+const weightFormat=new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
+async function loadExercises(){
+ if(!authorized||auth?.currentUser?.uid!==ownerUID)return;
+ clearExerciseList(navigator.onLine?'Loading exercises…':'Internet connection required to view saved exercises.');
+ if(!navigator.onLine)return;
+ const request=exerciseListRequest;
+ refreshExercises.disabled=true;
+ const valid=()=>request===exerciseListRequest&&authorized&&auth?.currentUser?.uid===ownerUID&&navigator.onLine;
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  if(!valid())return;
+  const snapshot=await sdk.getDocsFromServer(sdk.collection(sdk.getFirestore(auth.app),'users',ownerUID,'exercises'));
+  if(!valid())return;
+  const records=snapshot.docs.map(d=>({...d.data(),id:d.id}));
+  records.sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.id.localeCompare(b.id));
+  const fragment=document.createDocumentFragment();
+  for(const record of records){
+   const item=document.createElement('li'),name=document.createElement('strong'),metrics=document.createElement('div');
+   name.textContent=record.name;metrics.className='exercise-metrics';
+   for(const [label,value,prefix] of [['Current weight',record.currentWeight,''],['Weekly increment',record.weeklyIncrement,'+']]){
+    const cell=document.createElement('div'),caption=document.createElement('span'),amount=document.createElement('strong');
+    caption.textContent=label;amount.textContent=typeof value==='number'&&Number.isFinite(value)&&value>=0?prefix+weightFormat.format(value)+' lbs.':'Invalid weight';
+    cell.append(caption,amount);metrics.append(cell);
+   }
+   item.append(name,metrics);fragment.append(item);
+  }
+  exerciseList.replaceChildren(fragment);
+  exerciseCount.textContent=records.length?`${records.length} saved exercise${records.length===1?'':'s'}`:'No exercises yet. Select Add Exercise to create your first exercise.';
+ }catch(error){if(valid())exerciseCount.textContent=error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to load exercises. Reconnect and select Refresh.';}
+ finally{if(request===exerciseListRequest)refreshExercises.disabled=false;}
+}
+refreshExercises.addEventListener('click',loadExercises);
+window.addEventListener('offline',()=>clearExerciseList('Internet connection required to view saved exercises.'));
+window.addEventListener('online',()=>{if(authorized&&!document.getElementById('setup').hidden)loadExercises();});
 startAuthentication();
