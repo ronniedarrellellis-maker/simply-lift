@@ -158,6 +158,22 @@ let listRequest=0;
 function clearSchemeList(message='Open Setup to load schemes.'){
  listRequest++;schemeList.replaceChildren();schemeCount.textContent=message;refreshSchemes.disabled=false;
 }
+// Phase 7G: display dependency names from server snapshots, never from cached labels.
+function dependencyLabel(record,routines){
+ const ids=record.routineIds===undefined?[]:record.routineIds;
+ if(!Array.isArray(ids)||ids.some(id=>typeof id!=='string')||new Set(ids).size!==ids.length)return 'Dependency information inconsistent. Refresh before managing this item.';
+ const names=ids.map(id=>routines.get(id)||'Unknown routine ('+id+')').sort((a,b)=>a.localeCompare(b));
+ return names.length?'Used in '+names.length+' routine'+(names.length===1?'':'s')+': '+names.join(', '):'Not used in any routine';
+}
+async function routineNameMap(sdk,db){
+ const snapshot=await sdk.getDocsFromServer(sdk.collection(db,'users',ownerUID,'routines'));
+ return new Map(snapshot.docs.map(d=>[d.id,d.data().name]));
+}
+function dependencyNotice(record,routines){const el=document.createElement('p');el.className='dependency-notice';el.textContent=dependencyLabel(record,routines);return el;}
+async function blockedDependencyMessage(error,record){
+ try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');const names=await routineNameMap(sdk,sdk.getFirestore(auth.app));return 'Cannot delete '+record.name+'. '+dependencyLabel({routineIds:error.routineIds},names)+'. Remove its routine assignments first.';}
+ catch{return 'Cannot delete '+record.name+': routine dependency protection is active. Refresh to view dependencies.';}
+}
 async function loadSchemes(){
  if(!authorized||auth?.currentUser?.uid!==ownerUID)return;
  clearSchemeList(navigator.onLine?'Loading schemes…':'Internet connection required to view saved schemes.');
@@ -169,6 +185,7 @@ async function loadSchemes(){
   const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
   if(!valid())return;
   const snapshot=await sdk.getDocsFromServer(sdk.collection(sdk.getFirestore(auth.app),'users',ownerUID,'schemes'));
+  const routineNames=await routineNameMap(sdk,sdk.getFirestore(auth.app));
   if(!valid())return;
   const records=snapshot.docs.map(d=>({id:d.id,...d.data()}));
   records.sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.id.localeCompare(b.id));
@@ -181,7 +198,7 @@ async function loadSchemes(){
    const remove=document.createElement('button');remove.type='button';remove.className='delete-scheme';remove.textContent='Delete';remove.setAttribute('aria-label','Delete '+record.name);
    remove.addEventListener('click',()=>deleteScheme(record));
    const actions=document.createElement('div');actions.className='scheme-actions';actions.append(edit,remove);
-   item.append(name,reps,actions);fragment.append(item);
+   item.append(name,reps,dependencyNotice(record,routineNames),actions);fragment.append(item);
   }
   schemeList.replaceChildren(fragment);
   schemeCount.textContent=records.length?`${records.length} saved scheme${records.length===1?'':'s'}`:'No schemes yet. Select Add Scheme to create your first scheme.';
@@ -212,11 +229,11 @@ async function deleteScheme(record){
    const index=await tx.get(reservation);
    if(!index.exists()||index.data().schemeId!==ref.id)throw new Error('index-invalid');
    if(!valid())throw new Error('session-changed');
-   if(old.routineIds!==undefined&&(!Array.isArray(old.routineIds)||old.routineIds.length))throw new Error("routine-in-use");
+   if(old.routineIds!==undefined&&(!Array.isArray(old.routineIds)||old.routineIds.length)){const error=new Error("routine-in-use");error.routineIds=old.routineIds;throw error;}
    tx.delete(ref);tx.delete(reservation);
   });
   if(valid()){schemeStatus.textContent='Scheme deleted successfully: '+record.name;await loadSchemes();}
- }catch(error){if(epoch===schemeEpoch){schemeStatus.textContent=['scheme-changed','scheme-missing'].includes(error.message)?'This scheme changed or was deleted on another device. Refresh and try again.':error.message==='routine-in-use'?'Cannot delete: this item is used in a routine.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
+ }catch(error){if(error.message==='routine-in-use'){const message=await blockedDependencyMessage(error,record);if(epoch===schemeEpoch&&authorized&&navigator.onLine){await loadSchemes();if(epoch===schemeEpoch&&authorized&&navigator.onLine)schemeStatus.textContent=message;}}else if(epoch===schemeEpoch){schemeStatus.textContent=['scheme-changed','scheme-missing'].includes(error.message)?'This scheme changed or was deleted on another device. Refresh and try again.':error.message==='routine-in-use'?'Cannot delete: this item is used in a routine.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
  finally{schemeBusy=false;addScheme.disabled=signOutButton.disabled=false;}
 }
 refreshSchemes.addEventListener('click',loadSchemes);
@@ -313,6 +330,7 @@ async function loadExercises(){
   const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
   if(!valid())return;
   const snapshot=await sdk.getDocsFromServer(sdk.collection(sdk.getFirestore(auth.app),'users',ownerUID,'exercises'));
+  const routineNames=await routineNameMap(sdk,sdk.getFirestore(auth.app));
   if(!valid())return;
   const records=snapshot.docs.map(d=>({...d.data(),id:d.id}));
   records.sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.id.localeCompare(b.id));
@@ -336,7 +354,7 @@ async function loadExercises(){
    const remove=document.createElement('button');remove.type='button';remove.className='delete-exercise';remove.textContent='Delete';remove.setAttribute('aria-label','Delete '+record.name);
    remove.addEventListener('click',()=>deleteExercise(record));
    const actions=document.createElement('div');actions.className='exercise-actions';actions.append(edit,remove);
-   item.append(name,metrics,actions);fragment.append(item);
+   item.append(name,metrics,dependencyNotice(record,routineNames),actions);fragment.append(item);
   }
   exerciseList.replaceChildren(fragment);
   exerciseCount.textContent=records.length?`${records.length} saved exercise${records.length===1?'':'s'}`:'No exercises yet. Select Add Exercise to create your first exercise.';
@@ -366,11 +384,11 @@ async function deleteExercise(record){
    const index=await tx.get(reservation);
    if(!index.exists()||index.data().exerciseId!==ref.id)throw new Error('index-invalid');
    if(!valid())throw new Error('session-changed');
-   if(old.routineIds!==undefined&&(!Array.isArray(old.routineIds)||old.routineIds.length))throw new Error("routine-in-use");
+   if(old.routineIds!==undefined&&(!Array.isArray(old.routineIds)||old.routineIds.length)){const error=new Error("routine-in-use");error.routineIds=old.routineIds;throw error;}
    tx.delete(ref);tx.delete(reservation);
   });
   if(valid()){exerciseStatus.textContent='Exercise deleted successfully: '+record.name;await loadExercises();}
- }catch(error){if(epoch===exerciseEpoch){exerciseStatus.textContent=['exercise-changed','exercise-missing'].includes(error.message)?'This exercise changed or was deleted on another device. Refresh and try again.':error.message==='routine-in-use'?'Cannot delete: this item is used in a routine.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
+ }catch(error){if(error.message==='routine-in-use'){const message=await blockedDependencyMessage(error,record);if(epoch===exerciseEpoch&&authorized&&navigator.onLine){await loadExercises();if(epoch===exerciseEpoch&&authorized&&navigator.onLine)exerciseStatus.textContent=message;}}else if(epoch===exerciseEpoch){exerciseStatus.textContent=['exercise-changed','exercise-missing'].includes(error.message)?'This exercise changed or was deleted on another device. Refresh and try again.':error.message==='routine-in-use'?'Cannot delete: this item is used in a routine.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
  finally{exerciseBusy=false;controls.forEach(c=>c.disabled=false);}
 }
 refreshExercises.addEventListener('click',loadExercises);
