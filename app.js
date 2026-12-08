@@ -6,8 +6,9 @@ const days=document.getElementById('days');
 function selectDay(i){selected=i;document.getElementById('day-name').textContent=names[i];Array.from(days.children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));}
 names.forEach((name,i)=>{const b=document.createElement('button');b.type='button';b.textContent=name.slice(0,3);b.setAttribute('aria-label',name);b.addEventListener('click',()=>selectDay(i));days.append(b);});
 selectDay(selected);
+let authorized=false;
 const tabs=document.querySelectorAll('nav button');
-tabs.forEach(b=>b.addEventListener('click',()=>{tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);}));
+tabs.forEach(b=>b.addEventListener('click',()=>{if(!authorized)return;tabs.forEach(t=>{const active=t===b;document.getElementById(t.dataset.page).hidden=!active;if(active)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current');});window.scrollTo(0,0);}));
 const status=document.getElementById('cache-status');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{status.textContent='Application cache ready';}).catch(()=>{status.textContent='Application cache unavailable';});}else{status.textContent='Application cache unsupported';}
 
@@ -29,3 +30,43 @@ testButton.addEventListener('click',async()=>{
   }catch(error){firebaseStatus.textContent='Connection test unsuccessful: '+(error.message||'Please reconnect and retry.');}
   finally{testButton.disabled=false;}
 });
+
+// Phase 4B: authentication gate. Persistence is verified in Phase 4C.
+const login=document.getElementById('login');
+const form=document.getElementById('login-form');
+const password=document.getElementById('password');
+const toggle=document.getElementById('toggle-password');
+const signIn=document.getElementById('sign-in');
+const loginStatus=document.getElementById('login-status');
+const retry=document.getElementById('retry-auth');
+let auth, authSDK, initializing=false;
+const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
+function lockApp(){authorized=false;tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function unlockApp(){authorized=true;login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
+toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
+async function initAuth(){
+ if(initializing)return;initializing=true;retry.hidden=true;signIn.disabled=true;loginStatus.textContent='Connecting to Firebase…';
+ try{
+  const {initializeApp,getApps}=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js');
+  authSDK=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
+  const config={apiKey:'AIzaSyC4-S_6Zal_VR-xMhEZ-32L7GYZnF3Odds',authDomain:'simply-lift.firebaseapp.com',projectId:'simply-lift',storageBucket:'simply-lift.firebasestorage.app',messagingSenderId:'799114244179',appId:'1:799114244179:web:4090e7ae7d193a65d916a6'};
+  const app=getApps().find(a=>a.name==='simply-lift')||initializeApp(config,'simply-lift');
+  auth=authSDK.getAuth(app);
+  await auth.authStateReady();
+  authSDK.onAuthStateChanged(auth,async user=>{
+   if(user&&user.uid===ownerUID){password.value='';unlockApp();}
+   else {lockApp();if(user){loginStatus.textContent='This account is not authorized.';try{await authSDK.signOut(auth);}catch{loginStatus.textContent='Account not authorized. Reconnect and retry.';}}}
+  });
+  if(auth.currentUser?.uid===ownerUID)unlockApp();
+  loginStatus.textContent='';signIn.disabled=false;
+ }catch{lockApp();loginStatus.textContent='Unable to initialize sign-in. Connect to the internet and retry.';retry.hidden=false;}
+ finally{initializing=false;}
+}
+retry.addEventListener('click',initAuth);
+form.addEventListener('submit',async e=>{
+ e.preventDefault();if(!auth||signIn.disabled)return;signIn.disabled=true;loginStatus.textContent='Signing in…';
+ try{const result=await authSDK.signInWithEmailAndPassword(auth,document.getElementById('email').value.trim(),password.value);password.value='';if(result.user.uid!==ownerUID){lockApp();await authSDK.signOut(auth);loginStatus.textContent='This account is not authorized.';}else{loginStatus.textContent='';unlockApp();}}
+ catch(error){lockApp();loginStatus.textContent=error.code==='auth/network-request-failed'?'Internet connection required. Please reconnect and retry.':error.code==='auth/too-many-requests'?'Too many attempts. Please try again later.':'Unable to sign in. Check your email and password and try again.';}
+ finally{signIn.disabled=false;}
+});
+initAuth();
