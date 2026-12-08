@@ -6,3 +6,5 @@
 .account-panel .account-signed{color:#166534;font-weight:600}#account-email{overflow-wrap:anywhere}#sign-out{background:white;color:#b91c1c;border:1px solid #b91c1c;border-radius:9px;padding:10px 16px;margin-top:12px;width:100%;font-weight:600}#sign-out:disabled{opacity:.6}#account-status:empty{display:none}
 
 #forgot-password{display:block;margin:8px auto 0;background:transparent;border:0;color:#2563eb;font-weight:600;padding:8px 12px}#forgot-password:disabled{opacity:.6}
+
+#firestore-panel label{display:block;font-weight:600;margin-top:12px}#firestore-panel input{font:inherit;width:100%;min-width:0;min-height:44px;border:1px solid #aeb8c8;border-radius:9px;padding:8px}.test-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.test-grid button{border:1px solid #aeb8c8;border-radius:9px;background:white;color:#2563eb;padding:8px}.test-grid button[data-test=create]{background:#2563eb;color:white}.test-grid button[data-test=delete]{color:#b91c1c;border-color:#b91c1c}.test-grid button:disabled{opacity:.6}#firestore-status{overflow-wrap:anywhere;white-space:pre-wrap}

@@ -43,7 +43,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;resetTestPanel();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -97,3 +97,42 @@ forgot.addEventListener('click',async()=>{
  finally{forgot.disabled=false;signIn.disabled=false;}
 });
 initAuth();
+
+// Phase 4G: isolated, server-confirmed CRUD test; no production records.
+const testFields=['test-name','test-weight','test-increment'].map(id=>document.getElementById(id));
+const dbButtons=Array.from(document.querySelectorAll('[data-test]'));
+const dbStatus=document.getElementById('firestore-status');
+function resetTestPanel(){testFields.forEach((f,i)=>f.value=['Test Bench Press','100','5'][i]);dbStatus.textContent='Ready for testing';}
+let dbBusy=false;
+async function runDatabaseTest(operation){
+ if(dbBusy||!authorized||auth?.currentUser?.uid!==ownerUID)return;
+ const uid=auth.currentUser.uid;
+ let values;
+ if(operation==='create'||operation==='update'){
+  values={name:testFields[0].value.trim(),weight:testFields[1].valueAsNumber,increment:testFields[2].valueAsNumber};
+  if(!values.name||!Number.isFinite(values.weight)||!Number.isFinite(values.increment)||values.weight<0||values.increment<0){dbStatus.textContent='Enter a name and valid nonnegative numbers.';return;}
+ }
+ if(operation==='delete'&&!window.confirm('Delete the temporary Firestore test record?'))return;
+ if(!navigator.onLine){dbStatus.textContent='Internet connection required for this server test.';return;}
+ dbBusy=true;dbButtons.forEach(b=>b.disabled=true);signOutButton.disabled=true;dbStatus.textContent='Contacting Firestore…';
+ try{
+  const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  if(!authorized||auth.currentUser?.uid!==uid)throw new Error('Session changed.');
+  const db=sdk.getFirestore(auth.app);
+  const ref=sdk.doc(db,'users',uid,'diagnostics','phase4g');
+  if(operation==='create'||operation==='update'||operation==='delete'){
+   await sdk.runTransaction(db,async tx=>{
+    const snap=await tx.get(ref);
+    if(operation==='create'){if(snap.exists())throw new Error('Record already exists. Use Update or Read.');tx.set(ref,{...values,updatedAt:sdk.serverTimestamp()});}
+    else {if(!snap.exists())throw new Error('No test record found.');if(operation==='update')tx.update(ref,{...values,updatedAt:sdk.serverTimestamp()});else tx.delete(ref);}
+   });
+  }
+  const snap=await sdk.getDocFromServer(ref);
+  if(!authorized||auth.currentUser?.uid!==uid)return;
+  if(!snap.exists()){dbStatus.textContent=operation==='delete'?'Delete verified — record no longer exists.':'No test record found on server.';return;}
+  const data=snap.data();testFields[0].value=data.name;testFields[1].value=data.weight;testFields[2].value=data.increment;
+  dbStatus.textContent=({create:'Create',read:'Read',update:'Update',delete:'Delete'}[operation])+' '+(operation==='delete'?'not verified — record exists.':'verified — server record: '+data.name+' | '+data.weight+' lbs. | increment '+data.increment+' lbs.');
+ }catch(error){if(authorized)dbStatus.textContent='Operation not verified: '+(error.message||'Reconnect and read the record before retrying.');}
+ finally{dbBusy=false;dbButtons.forEach(b=>b.disabled=false);signOutButton.disabled=false;}
+}
+dbButtons.forEach(b=>b.addEventListener('click',()=>runDatabaseTest(b.dataset.test)));
