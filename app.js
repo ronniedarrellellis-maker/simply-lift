@@ -24,7 +24,7 @@ const forgot=document.getElementById('forgot-password');
 const email=document.getElementById('email');
 let auth, authSDK, initializing=false;
 const ownerUID='aNLX5fFYKTQCj6aG0Qmc1BqDmCF3';
-function lockApp(){authorized=false;resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
+function lockApp(){authorized=false;resetRoutineForm();resetSchemeForm();resetExerciseForm();clearSchemeList();clearExerciseList();document.getElementById("account-email").textContent="";tabs.forEach(t=>document.getElementById(t.dataset.page).hidden=true);document.querySelector('nav').hidden=true;login.hidden=false;}
 function unlockApp(){authorized=true;document.getElementById("account-email").textContent=auth.currentUser?.email||"";login.hidden=true;document.querySelector('nav').hidden=false;document.querySelector('[data-page="workout"]').click();selectDay(today());}
 toggle.addEventListener('click',()=>{const show=password.type==='password';password.type=show?'text':'password';toggle.textContent=show?'Hide':'Show';toggle.setAttribute('aria-pressed',String(show));});
 async function initAuth(){
@@ -106,10 +106,10 @@ const cancelScheme=document.getElementById('cancel-scheme');
 let schemeBusy=false, schemeEpoch=0, editingScheme=null;
 const schemeFormTitle=document.getElementById("scheme-form-title");
 function resetSchemeForm(){schemeEpoch++;editingScheme=null;schemeFormTitle.textContent="Add Scheme";saveScheme.textContent="Save Scheme";schemeForm.reset();schemeForm.hidden=true;schemeStatus.textContent='';}
-addScheme.addEventListener('click',()=>{if(!authorized||schemeBusy||exerciseBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();schemeForm.hidden=false;schemeName.focus();});
-cancelScheme.addEventListener('click',()=>{if(!schemeBusy&&!exerciseBusy)resetSchemeForm();});
+addScheme.addEventListener('click',()=>{if(!authorized||schemeBusy||exerciseBusy||routineBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();schemeForm.hidden=false;schemeName.focus();});
+cancelScheme.addEventListener('click',()=>{if(!schemeBusy&&!exerciseBusy&&!routineBusy)resetSchemeForm();});
 schemeForm.addEventListener('submit',async e=>{
- e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy||exerciseBusy)return;
+ e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy||exerciseBusy||routineBusy)return;
  const name=schemeName.value.trim(), setsReps=schemeReps.value.trim();
  if(!name||!setsReps){schemeStatus.textContent='Both fields are required.';return;}
  if(name.length>50||setsReps.length>100){schemeStatus.textContent='Name must be at most 50 characters and sets and reps at most 100.';return;}
@@ -147,7 +147,7 @@ schemeForm.addEventListener('submit',async e=>{
    }
   });
   if(epoch===schemeEpoch){resetSchemeForm();schemeStatus.textContent=(editing?'Scheme updated successfully: ':'Scheme saved successfully: ')+name;await loadSchemes();}
- }catch(error){if(epoch===schemeEpoch)schemeStatus.textContent=error.message==='duplicate-scheme'?'A scheme with this name already exists.':['scheme-changed','scheme-missing'].includes(error.message)?'This scheme changed on another device. Cancel, refresh and edit again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
+ }catch(error){if(epoch===schemeEpoch)schemeStatus.textContent=error.message==='duplicate-scheme'?'A scheme with this name already exists.':['scheme-changed','scheme-missing'].includes(error.message)?'This scheme changed on another device. Cancel, refresh and edit again.':error.message==='routine-in-use'?'Cannot delete: this item is used in a routine.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
  finally{schemeBusy=false;saveScheme.disabled=cancelScheme.disabled=addScheme.disabled=signOutButton.disabled=schemeName.disabled=schemeReps.disabled=false;}
 });
 // Phase 5C: server-only reads; never show stale data as current.
@@ -177,7 +177,7 @@ async function loadSchemes(){
    const item=document.createElement('li'), name=document.createElement('strong'), reps=document.createElement('span');
    name.textContent=record.name;reps.textContent=record.setsReps;
    const edit=document.createElement('button');edit.type='button';edit.className='edit-scheme';edit.textContent='Edit';edit.setAttribute('aria-label','Edit '+record.name);
-   edit.addEventListener('click',()=>{if(!authorized||schemeBusy||exerciseBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();editingScheme=record;schemeFormTitle.textContent='Edit Scheme';saveScheme.textContent='Save Changes';schemeName.value=record.name;schemeReps.value=record.setsReps;schemeForm.hidden=false;schemeForm.scrollIntoView({block:'nearest'});schemeName.focus();});
+   edit.addEventListener('click',()=>{if(!authorized||schemeBusy||exerciseBusy||routineBusy)return;if(!navigator.onLine){schemeStatus.textContent='Internet connection required to manage schemes.';return;}resetSchemeForm();editingScheme=record;schemeFormTitle.textContent='Edit Scheme';saveScheme.textContent='Save Changes';schemeName.value=record.name;schemeReps.value=record.setsReps;schemeForm.hidden=false;schemeForm.scrollIntoView({block:'nearest'});schemeName.focus();});
    const remove=document.createElement('button');remove.type='button';remove.className='delete-scheme';remove.textContent='Delete';remove.setAttribute('aria-label','Delete '+record.name);
    remove.addEventListener('click',()=>deleteScheme(record));
    const actions=document.createElement('div');actions.className='scheme-actions';actions.append(edit,remove);
@@ -190,7 +190,7 @@ async function loadSchemes(){
 }
 // Phase 5E: delete the record and its reservation atomically.
 async function deleteScheme(record){
- if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy||exerciseBusy)return;
+ if(!authorized||auth?.currentUser?.uid!==ownerUID||schemeBusy||exerciseBusy||routineBusy)return;
  if(!navigator.onLine){schemeStatus.textContent='Internet connection required to delete schemes.';return;}
  if(!window.confirm('Delete '+record.name+'? This action cannot be undone.'))return;
  resetSchemeForm();const epoch=schemeEpoch;
@@ -212,11 +212,11 @@ async function deleteScheme(record){
    const index=await tx.get(reservation);
    if(!index.exists()||index.data().schemeId!==ref.id)throw new Error('index-invalid');
    if(!valid())throw new Error('session-changed');
-   // Routine dependency enforcement will be added in Phase 7.
+   if(old.routineIds!==undefined&&(!Array.isArray(old.routineIds)||old.routineIds.length))throw new Error("routine-in-use");
    tx.delete(ref);tx.delete(reservation);
   });
   if(valid()){schemeStatus.textContent='Scheme deleted successfully: '+record.name;await loadSchemes();}
- }catch(error){if(epoch===schemeEpoch){schemeStatus.textContent=['scheme-changed','scheme-missing'].includes(error.message)?'This scheme changed or was deleted on another device. Refresh and try again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
+ }catch(error){if(epoch===schemeEpoch){schemeStatus.textContent=['scheme-changed','scheme-missing'].includes(error.message)?'This scheme changed or was deleted on another device. Refresh and try again.':error.message==='routine-in-use'?'Cannot delete: this item is used in a routine.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
  finally{schemeBusy=false;addScheme.disabled=signOutButton.disabled=false;}
 }
 refreshSchemes.addEventListener('click',loadSchemes);
@@ -245,13 +245,13 @@ function parseWeight(raw){
  return number;
 }
 addExercise.addEventListener('click',()=>{
- if(!authorized||exerciseBusy||schemeBusy)return;
+ if(!authorized||exerciseBusy||schemeBusy||routineBusy)return;
  if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to manage exercises.';return;}
  resetExerciseForm();exerciseForm.hidden=false;exerciseName.focus();
 });
-cancelExercise.addEventListener('click',()=>{if(!exerciseBusy&&!schemeBusy)resetExerciseForm();});
+cancelExercise.addEventListener('click',()=>{if(!exerciseBusy&&!schemeBusy&&!routineBusy)resetExerciseForm();});
 exerciseForm.addEventListener('submit',async e=>{
- e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy)return;
+ e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy||routineBusy)return;
  const name=exerciseName.value.trim(),currentWeight=parseWeight(exerciseWeight.value),weeklyIncrement=parseWeight(exerciseIncrement.value);
  if(!name||name.length>50){exerciseStatus.textContent='Exercise name is required and must be at most 50 characters.';return;}
  if(currentWeight===null||weeklyIncrement===null){exerciseStatus.textContent='Enter both weights as nonnegative numbers with up to two decimal places.';return;}
@@ -290,7 +290,7 @@ exerciseForm.addEventListener('submit',async e=>{
    }
   });
   if(valid()){resetExerciseForm();exerciseStatus.textContent=(editing?'Exercise updated successfully: ':'Exercise saved successfully: ')+name;await loadExercises();}
- }catch(error){if(valid())exerciseStatus.textContent=error.message==='duplicate-exercise'?'An exercise with this name already exists.':error.message==='exercise-changed'?'This exercise changed on another device. Cancel, refresh and edit again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
+ }catch(error){if(valid())exerciseStatus.textContent=error.message==='duplicate-exercise'?'An exercise with this name already exists.':error.message==='exercise-changed'?'This exercise changed on another device. Cancel, refresh and edit again.':error.message==='routine-in-use'?'Cannot delete: this item is used in a routine.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
  finally{exerciseBusy=false;controls.forEach(c=>c.disabled=false);}
 });
 // Phase 6C: server-only exercise retrieval, guarded against stale responses.
@@ -327,7 +327,7 @@ async function loadExercises(){
    }
    const edit=document.createElement('button');edit.type='button';edit.className='edit-exercise';edit.textContent='Edit';edit.setAttribute('aria-label','Edit '+record.name);
    edit.addEventListener('click',()=>{
-    if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy)return;
+    if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy||routineBusy)return;
     if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to manage exercises.';return;}
     resetExerciseForm();editingExercise=record;exerciseFormTitle.textContent='Edit Exercise';saveExercise.textContent='Save Changes';
     exerciseName.value=record.name;exerciseWeight.value=String(record.currentWeight);exerciseIncrement.value=String(record.weeklyIncrement);
@@ -344,7 +344,7 @@ async function loadExercises(){
  finally{if(request===exerciseListRequest)refreshExercises.disabled=false;}
 }
 async function deleteExercise(record){
- if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy)return;
+ if(!authorized||auth?.currentUser?.uid!==ownerUID||exerciseBusy||schemeBusy||routineBusy)return;
  if(!navigator.onLine){exerciseStatus.textContent='Internet connection required to delete exercises.';return;}
  if(!window.confirm('Delete '+record.name+'? This action cannot be undone.'))return;
  resetExerciseForm();const epoch=exerciseEpoch;
@@ -366,14 +366,75 @@ async function deleteExercise(record){
    const index=await tx.get(reservation);
    if(!index.exists()||index.data().exerciseId!==ref.id)throw new Error('index-invalid');
    if(!valid())throw new Error('session-changed');
-   // Routine dependency enforcement will be added in Phase 7.
+   if(old.routineIds!==undefined&&(!Array.isArray(old.routineIds)||old.routineIds.length))throw new Error("routine-in-use");
    tx.delete(ref);tx.delete(reservation);
   });
   if(valid()){exerciseStatus.textContent='Exercise deleted successfully: '+record.name;await loadExercises();}
- }catch(error){if(epoch===exerciseEpoch){exerciseStatus.textContent=['exercise-changed','exercise-missing'].includes(error.message)?'This exercise changed or was deleted on another device. Refresh and try again.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
+ }catch(error){if(epoch===exerciseEpoch){exerciseStatus.textContent=['exercise-changed','exercise-missing'].includes(error.message)?'This exercise changed or was deleted on another device. Refresh and try again.':error.message==='routine-in-use'?'Cannot delete: this item is used in a routine.':error.message==='index-invalid'?'Name reservation is inconsistent. No changes saved.':error.code==='permission-denied'?'Permission denied. Check your account.':'Unable to confirm deletion. Reconnect and refresh before retrying.';}}
  finally{exerciseBusy=false;controls.forEach(c=>c.disabled=false);}
 }
 refreshExercises.addEventListener('click',loadExercises);
 window.addEventListener('offline',()=>clearExerciseList('Internet connection required to view saved exercises.'));
 window.addEventListener('online',()=>{if(authorized&&!document.getElementById('setup').hidden)loadExercises();});
+// Phase 7B: routine creation and atomic dependency references.
+const routineForm=document.getElementById('routine-form'),routineName=document.getElementById('routine-name'),routineItems=document.getElementById('routine-items'),routineStatus=document.getElementById('routine-status'),addRoutine=document.getElementById('add-routine'),addRoutineItem=document.getElementById('add-routine-item'),cancelRoutine=document.getElementById('cancel-routine'),saveRoutine=document.getElementById('save-routine');
+let routineBusy=false,routineEpoch=0,routineExercises=[],routineSchemes=[],routineDraft=[];
+function resetRoutineForm(){routineEpoch++;routineForm.reset();routineForm.hidden=true;routineItems.replaceChildren();routineDraft=[];routineExercises=[];routineSchemes=[];routineStatus.textContent='';}
+function routineButton(label,action,disabled=false){const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.addEventListener('click',()=>{if(!routineBusy)action();});return b;}
+function renderRoutineItems(){
+ routineItems.replaceChildren();
+ routineDraft.forEach((item,i)=>{
+  const card=document.createElement('div');card.className='routine-item';
+  const title=document.createElement('strong');title.textContent='Exercise '+(i+1);card.append(title);
+  const actions=document.createElement('div');actions.className='scheme-actions';
+  const move=d=>{[routineDraft[i],routineDraft[i+d]]=[routineDraft[i+d],routineDraft[i]];renderRoutineItems();};
+  actions.append(routineButton('Up',()=>move(-1),i===0),routineButton('Down',()=>move(1),i===routineDraft.length-1),routineButton('Remove',()=>{routineDraft.splice(i,1);renderRoutineItems();}));card.append(actions);
+  for(const [key,label,records] of [['exerciseId','Exercise',routineExercises],['schemeId','Set & rep scheme',routineSchemes]]){
+   const l=document.createElement('label'),select=document.createElement('select');select.id='routine-'+key+'-'+i;l.htmlFor=select.id;l.textContent=label;
+   const blank=new Option('Choose '+label.toLowerCase(),'');select.append(blank);
+   for(const r of records){if(key==='exerciseId'&&r.id!==item[key]&&routineDraft.some(x=>x.exerciseId===r.id))continue;select.append(new Option(r.name,r.id));}
+   select.value=item[key];select.addEventListener('change',()=>{item[key]=select.value;renderRoutineItems();});card.append(l,select);
+  }
+  const preview=document.createElement('p');preview.textContent=routineSchemes.find(x=>x.id===item.schemeId)?.setsReps||'Select a scheme to view sets and reps.';card.append(preview);routineItems.append(card);
+ });
+ addRoutineItem.disabled=routineDraft.length>=routineExercises.length;
+}
+addRoutine.addEventListener('click',async()=>{
+ if(!authorized||routineBusy||schemeBusy||exerciseBusy)return;
+ if(!navigator.onLine){routineStatus.textContent='Internet connection required to manage routines.';return;}
+ resetRoutineForm();const epoch=routineEpoch;addRoutine.disabled=true;routineStatus.textContent='Loading exercise and scheme libraries…';
+ const valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===routineEpoch&&navigator.onLine;
+ try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;const db=sdk.getFirestore(auth.app);const snapshots=await Promise.all(['exercises','schemes'].map(c=>sdk.getDocsFromServer(sdk.collection(db,'users',ownerUID,c))));if(!valid())return;
+  [routineExercises,routineSchemes]=snapshots.map(s=>s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})||a.id.localeCompare(b.id)));
+  if(!routineExercises.length||!routineSchemes.length){routineStatus.textContent='Create at least one exercise and one scheme in Setup first.';return;}
+  routineDraft=[{exerciseId:'',schemeId:''}];renderRoutineItems();routineForm.hidden=false;routineStatus.textContent='';routineName.focus();
+ }catch(e){if(valid())routineStatus.textContent='Unable to load libraries. Reconnect and try again.';}finally{addRoutine.disabled=false;}
+});
+addRoutineItem.addEventListener('click',()=>{if(!routineBusy&&routineDraft.length<routineExercises.length){routineDraft.push({exerciseId:'',schemeId:''});renderRoutineItems();}});
+cancelRoutine.addEventListener('click',()=>{if(!routineBusy)resetRoutineForm();});
+routineForm.addEventListener('submit',async e=>{
+ e.preventDefault();if(!authorized||auth?.currentUser?.uid!==ownerUID||routineBusy||schemeBusy||exerciseBusy)return;
+ const name=routineName.value.trim(),items=routineDraft.map(x=>({...x}));
+ if(!name||name.length>50){routineStatus.textContent='Routine name is required and must be at most 50 characters.';return;}
+ if(!items.length||items.some(x=>!x.exerciseId||!x.schemeId)||new Set(items.map(x=>x.exerciseId)).size!==items.length){routineStatus.textContent='Select at least one exercise and a scheme for every exercise. Exercises cannot repeat.';return;}
+ if(!navigator.onLine){routineStatus.textContent='Internet connection required to save routines.';return;}
+ const epoch=routineEpoch,nameNormalized=name.normalize('NFC').toLowerCase(),valid=()=>authorized&&auth?.currentUser?.uid===ownerUID&&epoch===routineEpoch;
+ routineBusy=true;const controls=[addRoutine,signOutButton,addScheme,addExercise,...routineForm.querySelectorAll('button,input,select')];const states=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);routineStatus.textContent='Saving routine…';
+ try{const sdk=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');if(!valid())return;const db=sdk.getFirestore(auth.app),base=['users',ownerUID],record=sdk.doc(sdk.collection(db,...base,'routines')),reservation=sdk.doc(db,...base,'routineNames','n_'+encodeURIComponent(nameNormalized));
+  const refs=[...new Set(items.map(x=>x.exerciseId))].map(id=>sdk.doc(db,...base,'exercises',id)).concat([...new Set(items.map(x=>x.schemeId))].map(id=>sdk.doc(db,...base,'schemes',id)));
+  await sdk.runTransaction(db,async tx=>{
+   if(!valid())throw new Error('session-changed');
+   if((await tx.get(reservation)).exists())throw new Error('duplicate-routine');
+   const snapshots=await Promise.all(refs.map(ref=>tx.get(ref)));
+   if(snapshots.some(s=>!s.exists()))throw new Error('missing-library');
+   if(snapshots.some(s=>s.data().routineIds!==undefined&&!Array.isArray(s.data().routineIds)))throw new Error('invalid-dependency');
+   if(!valid())throw new Error('session-changed');
+   tx.set(record,{name,nameNormalized,items,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});tx.set(reservation,{routineId:record.id});
+   refs.forEach(ref=>tx.update(ref,{routineIds:sdk.arrayUnion(record.id)}));
+  });
+  if(valid()){resetRoutineForm();routineStatus.textContent='Routine saved successfully: '+name;}
+ }catch(error){if(valid())routineStatus.textContent=error.message==='duplicate-routine'?'A routine with this name already exists.':error.message==='missing-library'?'An exercise or scheme was deleted. Cancel and reopen the form.':error.message==='invalid-dependency'?'Library dependency information is inconsistent. No routine saved.':'Unable to confirm save. Reconnect and retry; duplicate names are protected.';}
+ finally{routineBusy=false;controls.forEach((c,i)=>c.disabled=states[i]);}
+});
+window.addEventListener('offline',()=>{if(!routineBusy){resetRoutineForm();routineStatus.textContent='Internet connection required to manage routines.';}});
 startAuthentication();
